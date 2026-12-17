@@ -194,6 +194,12 @@ const Menuitems: MenuitemsType[] = [
     children: [
       {
         id: uniqueId(),
+        title: "YMM Yerel AI Asistan",
+        icon: IconPoint,
+        href: "/SistemYonetimi/YmmAiAsistan",
+      },
+      {
+        id: uniqueId(),
         title: "Hangfire Yönetimi",
         icon: IconPoint,
         href: "/Hangfire",
