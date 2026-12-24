@@ -21,10 +21,11 @@ import {
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { IconEye, IconEyeOff } from "@tabler/icons-react";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import {
     AdminRolOption,
     DEFAULT_ROL_SECENEKLERI,
+    GIRIS_EPOSTASI_GONDERILEMEDI_UYARISI,
     createAdminKullanici,
     syncDenetciAdminRoleId,
 } from "@/api/KullaniciIslemleri/KullaniciIslemleri";
@@ -139,7 +140,19 @@ const KullaniciEkleModal = ({
             });
 
             if (result.ok) {
-                enqueueSnackbar("Kullanıcı başarıyla oluşturuldu.", { variant: "success" });
+                if (result.data?.girisEpostasiGonderildi === false) {
+                    enqueueSnackbar(GIRIS_EPOSTASI_GONDERILEMEDI_UYARISI, {
+                        variant: "warning",
+                        persist: true,
+                        action: (key) => (
+                            <Button color="inherit" size="small" onClick={() => closeSnackbar(key)}>
+                                Kapat
+                            </Button>
+                        ),
+                    });
+                } else {
+                    enqueueSnackbar("Kullanıcı başarıyla oluşturuldu.", { variant: "success" });
+                }
                 onSuccess();
                 onClose();
             } else {
