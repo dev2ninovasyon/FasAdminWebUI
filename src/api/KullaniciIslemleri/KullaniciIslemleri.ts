@@ -50,7 +50,12 @@ export interface AdminKullaniciDto {
     turTamamlandi?: boolean | null;
     rolIds?: number[];
     roller?: string[];
+    /** Yalnız ekleme yanıtında: true gönderildi, false gönderilemedi, null denenmedi (pasif kullanıcı). */
+    girisEpostasiGonderildi?: boolean | null;
 }
+
+export const GIRIS_EPOSTASI_GONDERILEMEDI_UYARISI =
+    "Kullanıcı oluşturuldu ancak giriş bilgileri e-postası gönderilemedi. Giriş bilgilerini kullanıcıya ayrıca iletin.";
 
 export interface AdminKullaniciCreatePayload {
     denetciId: number;
