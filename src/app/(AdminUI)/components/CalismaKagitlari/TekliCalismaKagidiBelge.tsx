@@ -90,9 +90,9 @@ const TekliCalismaKagidiBelge: React.FC<CalismaKagidiProps> = ({
   const handleCreate = async (islem: string) => {
     const createdCalismaKagidiVerisi = {
       baslikId: selectedGroupId,
-      denetlenenId: 43,
-      denetciId: 2,
-      yil: 2024,
+      denetlenenId: user.denetlenenId || null,
+      denetciId: user.denetciId || null,
+      yil: user.yil || null,
       islem: islem,
     };
     try {
@@ -212,9 +212,9 @@ const TekliCalismaKagidiBelge: React.FC<CalismaKagidiProps> = ({
     try {
       const result = await deleteAllCalismaKagidiVerileri(
         controller || "",
-        user.denetciId || 2,
-        user.denetlenenId || 43,
-        user.yil || 2024
+        user.denetciId || 0,
+        user.denetlenenId || 0,
+        user.yil || 0
       );
       if (result) {
         fetchData();

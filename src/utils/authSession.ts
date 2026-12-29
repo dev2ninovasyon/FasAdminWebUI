@@ -44,6 +44,7 @@ export const refreshAuthSession = async (
         method: "POST",
         body: JSON.stringify({ RefreshToken: refreshToken }),
         suppressErrorLog: true,
+        skipAuthRefresh: true,
       })
     );
   }
@@ -55,9 +56,20 @@ export const refreshAuthSession = async (
         token: accessToken,
         body: JSON.stringify({ token: accessToken }),
         suppressErrorLog: true,
+        skipAuthRefresh: true,
       })
     );
   }
+
+  // Yeni sekmede sessionStorage bosken HttpOnly refresh cookie ile oturumu yenile
+  refreshAttempts.push(() =>
+    apiFetch("/Auth/refresh", {
+      method: "POST",
+      body: JSON.stringify({}),
+      suppressErrorLog: true,
+      skipAuthRefresh: true,
+    })
+  );
 
   let lastError: unknown = null;
 

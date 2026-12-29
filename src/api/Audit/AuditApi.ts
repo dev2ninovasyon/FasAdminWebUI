@@ -57,21 +57,64 @@ export async function getAdminRecentActions(
   return (await response.json()) as UserActionDto[];
 }
 
-export async function fetchServerLogText(token?: string): Promise<string> {
-  const normalizedBase = url.replace(/\/+$/, "");
-  const fullUrl = `${normalizedBase}/Audit/DownloadServerLog`;
+export interface ServerLogFileDto {
+  name: string;
+  sizeBytes: number;
+  lastModifiedUtc: string;
+}
 
-  const response = await fetch(fullUrl, {
-    headers: {
-      Authorization: token ? `Bearer ${token}` : "",
-      Accept: "text/plain",
-    },
-    credentials: "include",
+export async function fetchServerLogFiles(
+  token?: string
+): Promise<ServerLogFileDto[]> {
+  const response = await apiFetch("/Audit/ServerLogFiles", {
+    method: "GET",
+    token,
     cache: "no-store",
   });
 
   if (!response.ok) {
-    throw new Error(`Sunucu logları alınamadı (HTTP ${response.status})`);
+    const errorText = await response.text().catch(() => "");
+    throw new Error(
+      errorText?.trim() || `Sunucu log dosyaları listelenemedi (HTTP ${response.status})`
+    );
+  }
+
+  return (await response.json()) as ServerLogFileDto[];
+}
+
+export async function fetchServerLogText(
+  token?: string,
+  options?: { fileName?: string; tailLines?: number }
+): Promise<string> {
+  const query = new URLSearchParams();
+  if (options?.fileName) query.set("fileName", options.fileName);
+  if (options?.tailLines && options.tailLines > 0) {
+    query.set("tailLines", String(options.tailLines));
+  }
+  const qs = query.toString();
+  const path = `/Audit/DownloadServerLog${qs ? `?${qs}` : ""}`;
+
+  const response = await apiFetch(path, {
+    method: "GET",
+    headers: {
+      accept: "text/plain; charset=utf-8",
+    },
+    token,
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => "");
+    let detail = errorText?.trim();
+    if (detail && detail.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(detail);
+        detail = parsed?.message || parsed?.Message || detail;
+      } catch {
+        // plain error fallback
+      }
+    }
+    throw new Error(detail || `Sunucu logları alınamadı (HTTP ${response.status})`);
   }
 
   return await response.text();
