@@ -7,6 +7,7 @@ import { Alert, Button, Stack } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import PageContainer from "@/app/components/Container/PageContainer";
 import Breadcrumb from "@/app/components/Layout/Shared/Breadcrumb/Breadcrumb";
+import { usePageTitle } from "@/hooks/usePageTitle";
 import StandartCalismaKagidiEditor from "@/app/(AdminUI)/components/StandartCalismaKagitlari/StandartCalismaKagidiEditor";
 import Tds2026StandartEditor from "@/app/(AdminUI)/components/StandartCalismaKagitlari/Tds2026StandartEditor";
 
@@ -20,6 +21,7 @@ const StandartDuzenleContent = () => {
   const tdsRef = searchParams.get("tdsRef") || "";
 
   const pageTitle = baslik || tdsRef || kod || "Standart Çalışma Kağıdı Düzenle";
+  usePageTitle(pageTitle);
   const listHref = `/StandartCalismaKagitlari/BagimsizDenetimMetodolojisi?${
     new URLSearchParams({ denetimTuru })
   }`;

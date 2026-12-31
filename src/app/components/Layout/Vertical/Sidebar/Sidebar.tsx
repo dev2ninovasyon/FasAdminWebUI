@@ -69,20 +69,24 @@ const Sidebar = () => {
           <Box
             sx={{
               height: "100%",
+              display: "flex",
+              flexDirection: "column",
             }}
           >
             {/* ------------------------------------------- */}
             {/* Logo */}
             {/* ------------------------------------------- */}
-            <Box px={2}>
+            <Box px={2} sx={{ flexShrink: 0 }}>
               <Logo />
             </Box>
-            <Scrollbar sx={{ height: "calc(100% - 190px)" }}>
-              {/* ------------------------------------------- */}
-              {/* Sidebar Items */}
-              {/* ------------------------------------------- */}
-              <SidebarItems />
-            </Scrollbar>
+            <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+              <Scrollbar sx={{ height: "100%" }}>
+                {/* ------------------------------------------- */}
+                {/* Sidebar Items */}
+                {/* ------------------------------------------- */}
+                <SidebarItems />
+              </Scrollbar>
+            </Box>
           </Box>
         </Drawer>
       </Box>
@@ -98,6 +102,8 @@ const Sidebar = () => {
       PaperProps={{
         sx: {
           width: customizer.SidebarWidth,
+          display: "flex",
+          flexDirection: "column",
 
           // backgroundColor:
           //   customizer.activeMode === 'dark'
@@ -112,13 +118,15 @@ const Sidebar = () => {
       {/* ------------------------------------------- */}
       {/* Logo */}
       {/* ------------------------------------------- */}
-      <Box px={2}>
+      <Box px={2} sx={{ flexShrink: 0 }}>
         <Logo />
       </Box>
       {/* ------------------------------------------- */}
       {/* Sidebar For Mobile */}
       {/* ------------------------------------------- */}
-      <SidebarItems />
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        <SidebarItems />
+      </Box>
     </Drawer>
   );
 };

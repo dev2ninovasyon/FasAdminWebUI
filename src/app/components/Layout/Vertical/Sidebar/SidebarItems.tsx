@@ -26,7 +26,7 @@ const SidebarItems = () => {
         px: customizer.isCollapse ? (customizer.isSidebarHover ? 2 : 3) : 2,
       }}
     >
-      <List sx={{ pt: 0 }} className="sidebarNav">
+      <List sx={{ pt: 0, pb: 2 }} className="sidebarNav">
         {Menuitems.map((item) => {
           // {/********SubHeader**********/}
           if (item.subheader) {

@@ -103,6 +103,7 @@ test("TDS standardını form, prosedür ve doğrulama değerleriyle kaydeder", a
   await login(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(methodologyPath);
+  await expect(page).toHaveTitle("Bağımsız Denetim Metodolojisi - FAS Denetim");
   await expect(page.getByRole("tablist")).toHaveCount(0);
   await expect(page.getByRole("row", { name: /Denetim Kanıtları/ })).toBeVisible();
   const initialRow = page.getByRole("row", { name: /İç Kontrol Eksiklikleri/ });
@@ -114,6 +115,7 @@ test("TDS standardını form, prosedür ve doğrulama değerleriyle kaydeder", a
   await expect(page.getByRole("row", { name: /İç Kontrol Eksiklikleri/ })).toBeVisible();
   await page.getByRole("row", { name: /İç Kontrol Eksiklikleri/ }).getByRole("link", { name: "Düzenle", exact: true }).click();
   await page.waitForURL(`**${editorPath}?tdsRef=**`, { timeout: 45_000 });
+  await expect(page).toHaveTitle("İç Kontrol Eksiklikleri - FAS Denetim");
 
   const formGrid = page.getByRole("region", { name: "Çalışma Kağıdı Form Tablosu" });
   const procedureGrid = page.getByRole("region", { name: "Denetim Prosedürleri" });

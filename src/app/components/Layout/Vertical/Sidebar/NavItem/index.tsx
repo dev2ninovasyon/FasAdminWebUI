@@ -60,7 +60,8 @@ export default function NavItem({
     );
 
   const ListItemStyled = styled(ListItemButton)(() => ({
-    whiteSpace: "nowrap",
+    width: "100%",
+    whiteSpace: hideMenu ? "nowrap" : "normal",
     marginBottom: "2px",
     padding: "8px 10px",
     borderRadius: `${customizer.borderRadius}px`,
@@ -98,7 +99,7 @@ export default function NavItem({
 
   return (
     <List component="li" disablePadding key={item?.id && item.title}>
-      <Link href={item.href}>
+      <Link href={item.href} style={{ display: "block", width: "100%", textDecoration: "none" }}>
         <ListItemStyled
           // {...listItemProps}
           disabled={item?.disabled}
@@ -117,16 +118,16 @@ export default function NavItem({
           >
             {itemIcon}
           </ListItemIcon>
-          <ListItemText>
+          <ListItemText sx={{ my: 0, "& .MuiListItemText-primary": { lineHeight: 1.35 } }}>
             {hideMenu ? "" : <>{t(`${item?.title}`)}</>}
-            <br />
             {item?.subtitle ? (
-              <Typography variant="caption">
-                {hideMenu ? "" : item?.subtitle}
-              </Typography>
-            ) : (
-              ""
-            )}
+              <>
+                <br />
+                <Typography variant="caption">
+                  {hideMenu ? "" : item?.subtitle}
+                </Typography>
+              </>
+            ) : null}
           </ListItemText>
 
           {!item?.chip || hideMenu ? null : (
