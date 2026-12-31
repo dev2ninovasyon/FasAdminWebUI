@@ -116,6 +116,10 @@ const initStore = () => {
   });
 };
 
+export const initClientLogStore = () => {
+  initStore();
+};
+
 export const getClientLogs = (): ClientLogEntry[] => {
   initStore();
   return [...logs];

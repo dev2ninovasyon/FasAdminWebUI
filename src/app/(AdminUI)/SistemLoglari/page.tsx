@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useMemo, useState, useEffect, useCallback } from "react";
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -36,6 +37,7 @@ import {
   IconSearch,
   IconAlertCircle,
   IconInfoCircle,
+  IconRefresh,
 } from "@tabler/icons-react";
 import Breadcrumb from "@/app/components/Layout/Shared/Breadcrumb/Breadcrumb";
 import PageContainer from "@/app/components/Container/PageContainer";
@@ -51,7 +53,11 @@ import {
   getClientLogs,
   subscribeClientLogs,
 } from "@/utils/clientLogStore";
-import { fetchServerLogText } from "@/api/Audit/AuditApi";
+import {
+  fetchServerLogFiles,
+  fetchServerLogText,
+  ServerLogFileDto,
+} from "@/api/Audit/AuditApi";
 import { enqueueSnackbar } from "notistack";
 
 const BCrumb = [
@@ -109,6 +115,10 @@ export default function SistemLoglariPage() {
   const [serverLogOpen, setServerLogOpen] = useState(false);
   const [serverLogContent, setServerLogContent] = useState("");
   const [serverLogFilter, setServerLogFilter] = useState("");
+  const [serverLogError, setServerLogError] = useState<string | null>(null);
+  const [serverLogFiles, setServerLogFiles] = useState<ServerLogFileDto[]>([]);
+  const [selectedServerFile, setSelectedServerFile] = useState<string>("");
+  const [tailLines, setTailLines] = useState<number>(1000);
   const [loadingServerLog, setLoadingServerLog] = useState(false);
 
   useEffect(() => {
@@ -118,18 +128,55 @@ export default function SistemLoglariPage() {
     });
   }, []);
 
+  const loadServerLog = useCallback(
+    async (fileName?: string, lineLimit: number = tailLines) => {
+      setLoadingServerLog(true);
+      setServerLogError(null);
+      try {
+        const files = await fetchServerLogFiles(token).catch(() => []);
+        if (files.length > 0) {
+          setServerLogFiles(files);
+        }
+        const resolvedFile =
+          fileName || selectedServerFile || files[0]?.name || undefined;
+        if (resolvedFile && resolvedFile !== selectedServerFile) {
+          setSelectedServerFile(resolvedFile);
+        }
+
+        const content = await fetchServerLogText(token, {
+          fileName: resolvedFile,
+          tailLines: lineLimit,
+        });
+        setServerLogContent(content);
+      } catch (error: any) {
+        const message = error?.message || "Sunucu logları getirilemedi.";
+        setServerLogError(message);
+        enqueueSnackbar(message, { variant: "error" });
+      } finally {
+        setLoadingServerLog(false);
+      }
+    },
+    [selectedServerFile, tailLines, token]
+  );
+
   const handleFetchServerLog = async () => {
-    setLoadingServerLog(true);
     setServerLogOpen(true);
+    await loadServerLog();
+  };
+
+  const handleDownloadFullServerLog = async () => {
     try {
-      const content = await fetchServerLogText(token);
-      setServerLogContent(content);
-      enqueueSnackbar("Sunucu logları başarıyla getirildi.", { variant: "success" });
+      const fullContent = await fetchServerLogText(token, {
+        fileName: selectedServerFile || undefined,
+      });
+      downloadTextFile(
+        fullContent,
+        selectedServerFile || `fas-server-log-${new Date().toISOString().slice(0, 10)}.log`
+      );
     } catch (error: any) {
-      enqueueSnackbar(error?.message || "Sunucu logları getirilemedi.", { variant: "error" });
-      setServerLogOpen(false);
-    } finally {
-      setLoadingServerLog(false);
+      enqueueSnackbar(error?.message || "Tam log indirilemedi.", {
+        variant: "error",
+      });
     }
   };
 
@@ -425,31 +472,85 @@ export default function SistemLoglariPage() {
           <Stack direction="row" justifyContent="space-between" alignItems="center">
             <Typography variant="h6">Sunucu Serilog Kayıtları</Typography>
             <Stack direction="row" spacing={1}>
-              <IconButton
-                size="small"
-                onClick={() => {
-                  navigator.clipboard.writeText(serverLogContent);
-                  enqueueSnackbar("Panoya kopyalandı", { variant: "info" });
-                }}
-              >
-                <IconCopy size={18} />
-              </IconButton>
-              <IconButton
-                size="small"
-                onClick={() =>
-                  downloadTextFile(
-                    serverLogContent,
-                    `fas-server-log-${new Date().toISOString().slice(0, 10)}.log`
-                  )
-                }
-              >
-                <IconDownload size={18} />
-              </IconButton>
+              <Tooltip title="Yenile">
+                <span>
+                  <IconButton
+                    size="small"
+                    disabled={loadingServerLog}
+                    onClick={() => void loadServerLog()}
+                  >
+                    <IconRefresh size={18} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+              <Tooltip title="Panoya Kopyala">
+                <span>
+                  <IconButton
+                    size="small"
+                    disabled={!serverLogContent}
+                    onClick={() => {
+                      navigator.clipboard.writeText(serverLogContent);
+                      enqueueSnackbar("Panoya kopyalandı", { variant: "info" });
+                    }}
+                  >
+                    <IconCopy size={18} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+              <Tooltip title="Tamamını İndir">
+                <span>
+                  <IconButton
+                    size="small"
+                    onClick={() => void handleDownloadFullServerLog()}
+                  >
+                    <IconDownload size={18} />
+                  </IconButton>
+                </span>
+              </Tooltip>
             </Stack>
           </Stack>
         </DialogTitle>
         <DialogContent dividers>
-          <Box mb={2}>
+          <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} mb={2}>
+            {serverLogFiles.length > 0 && (
+              <FormControl size="small" sx={{ minWidth: 230 }}>
+                <InputLabel id="server-log-file-label">Log Dosyası</InputLabel>
+                <Select
+                  labelId="server-log-file-label"
+                  value={selectedServerFile || serverLogFiles[0]?.name || ""}
+                  label="Log Dosyası"
+                  onChange={(e) => {
+                    const nextFile = String(e.target.value);
+                    setSelectedServerFile(nextFile);
+                    void loadServerLog(nextFile, tailLines);
+                  }}
+                >
+                  {serverLogFiles.map((file) => (
+                    <MenuItem key={file.name} value={file.name}>
+                      {file.name} ({Math.max(1, Math.round(file.sizeBytes / 1024))} KB)
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            )}
+            <FormControl size="small" sx={{ minWidth: 160 }}>
+              <InputLabel id="server-log-tail-label">Satır Limiti</InputLabel>
+              <Select
+                labelId="server-log-tail-label"
+                value={tailLines}
+                label="Satır Limiti"
+                onChange={(e) => {
+                  const nextLimit = Number(e.target.value);
+                  setTailLines(nextLimit);
+                  void loadServerLog(selectedServerFile || undefined, nextLimit);
+                }}
+              >
+                <MenuItem value={500}>Son 500 satır</MenuItem>
+                <MenuItem value={1000}>Son 1.000 satır</MenuItem>
+                <MenuItem value={3000}>Son 3.000 satır</MenuItem>
+                <MenuItem value={10000}>Son 10.000 satır</MenuItem>
+              </Select>
+            </FormControl>
             <TextField
               fullWidth
               size="small"
@@ -457,7 +558,20 @@ export default function SistemLoglariPage() {
               value={serverLogFilter}
               onChange={(e) => setServerLogFilter(e.target.value)}
             />
-          </Box>
+          </Stack>
+          {serverLogError && (
+            <Alert
+              severity="error"
+              sx={{ mb: 2 }}
+              action={
+                <Button color="inherit" size="small" onClick={() => void loadServerLog()}>
+                  Tekrar Dene
+                </Button>
+              }
+            >
+              {serverLogError}
+            </Alert>
+          )}
           <Paper
             sx={{
               p: 2,
@@ -472,7 +586,9 @@ export default function SistemLoglariPage() {
               borderRadius: 1,
             }}
           >
-            {filteredServerLogLines || "Log satırı bulunamadı."}
+            {loadingServerLog
+              ? "Sunucu logları yükleniyor..."
+              : filteredServerLogLines || "Log satırı bulunamadı."}
           </Paper>
         </DialogContent>
         <DialogActions>
