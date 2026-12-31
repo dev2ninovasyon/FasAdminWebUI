@@ -206,13 +206,13 @@ test("TDS standardını form, prosedür ve doğrulama değerleriyle kaydeder", a
   const procedureTools = page.getByRole("heading", { name: /^Detaylı Denetim Prosedürleri/ }).locator("..");
   await procedureTools.getByRole("button", { name: "Satır Ekle" }).click();
   await editGridCell(page, procedureGrid, 1, 4, "Ek prosedür sorusu");
-  await page.getByLabel("Standart Sonuç / Denetçi Notu").fill("Taslak not");
+  await expect(page.getByText("Denetçi Sonuç ve Değerlendirme Notu")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Kaydet", exact: true }).click();
   await expect(page.getByText("Standart şablon veritabanına kaydedildi.")).toBeVisible();
   expect(writeCount).toBe(1);
   expect(stored.referansNo).toBe(reference);
-  expect(stored.denetciNotu).toBe("Taslak not");
+  expect(stored.denetciNotu).toBe("");
   expect(JSON.parse(stored.formDataJson)).toEqual({
     __eskiAlan__: "koru",
     SEC: "BOBİ FRS",

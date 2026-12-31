@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -13,7 +13,6 @@ import {
   DialogContentText,
   DialogTitle,
   Stack,
-  TextField,
   Typography,
 } from "@mui/material";
 import RefreshIcon from "@mui/icons-material/Refresh";
@@ -43,20 +42,6 @@ function verificationAmount(value: string) {
   const normalized = value.includes(",") ? value.replaceAll(".", "").replace(",", ".") : value;
   const amount = Number(normalized);
   return Number.isFinite(amount) ? amount : 0;
-}
-
-function PaperSection({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
-  return (
-    <Card variant="outlined">
-      <CardContent>
-        <Stack direction="row" gap={1} justifyContent="space-between" alignItems="center" flexWrap="wrap" mb={1.5}>
-          <Typography variant="subtitle1" component="h2" fontWeight={600}>{title}</Typography>
-          {actions}
-        </Stack>
-        {children}
-      </CardContent>
-    </Card>
-  );
 }
 
 function fieldOptions(field: Tds2026KatalogFormField, type: string) {
@@ -569,22 +554,6 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
           />
         )}
 
-        <PaperSection title="Denetçi Sonuç ve Değerlendirme Notu" actions={item.sonucSablonu && (
-          <Button size="small" variant="outlined" disabled={saving} onClick={() => {
-            setDenetciNotu((current) => [current.trim(), item.sonucSablonu].filter(Boolean).join("\n\n"));
-            setDirty(true);
-            setSuccessMsg("");
-          }}>KGK Sonuç Şablonunu Ekle</Button>
-        )}>
-          <TextField
-            fullWidth multiline minRows={3}
-            disabled={saving}
-            label="Standart Sonuç / Denetçi Notu"
-            placeholder={item.sonucSablonu}
-            value={denetciNotu}
-            onChange={(event) => { setDenetciNotu(event.target.value); setDirty(true); setSuccessMsg(""); }}
-          />
-        </PaperSection>
       </Stack>
 
       <KaydedilmemisDegisiklikGuard dirty={dirty} saving={saving} onSave={handleSave} />
@@ -601,7 +570,7 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
         <DialogTitle id="kgk-sifirla-title">İlk KGK Şablonuna Sıfırla</DialogTitle>
         <DialogContent>
           <DialogContentText id="kgk-sifirla-desc">
-            Bu çalışma kağıdının tüm soruları, varsayılan yanıtları ve denetçi notu ilk KGK
+            Bu çalışma kağıdının tüm soruları ve varsayılan yanıtları ilk KGK
             şablonuna geri döndürülecek. Daha önce şirketler için kaydedilmiş çalışma kağıtları
             bu işlemden etkilenmez.
           </DialogContentText>
