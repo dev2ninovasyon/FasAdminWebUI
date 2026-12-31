@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Box, Button, Card, CardContent, GlobalStyles, InputAdornment, Portal, Stack, TextField, Typography, useTheme } from "@mui/material";
+import { Button, Card, CardContent, GlobalStyles, InputAdornment, Portal, Stack, TextField, Typography, useTheme } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import ContentPasteIcon from "@mui/icons-material/ContentPaste";
@@ -319,8 +319,16 @@ export default function StandartKagitGrid({
             >
               {isFullscreen ? "Tam Ekrandan Çık" : "Tam Ekran"}
             </Button>
-            {onSave && <Button size="small" variant="contained" startIcon={<SaveIcon />} onClick={onSave} disabled={saving || !dirty}>Kaydet</Button>}
-            {toolbarRightAction && <Box sx={{ ml: "auto" }}>{toolbarRightAction}</Box>}
+            {(toolbarRightAction || onSave) && (
+              <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ ml: "auto" }}>
+                {toolbarRightAction}
+                {onSave && (
+                  <Button size="small" variant="contained" startIcon={<SaveIcon />} onClick={onSave} disabled={saving || !dirty}>
+                    Kaydet
+                  </Button>
+                )}
+              </Stack>
+            )}
           </Stack>
           {toolError && <Typography role="alert" color="error">{toolError}</Typography>}
           <Stack

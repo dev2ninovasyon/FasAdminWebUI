@@ -67,6 +67,7 @@ import {
 } from "@/data/standartCalismaKagitlariRegistry";
 import StandartKagitGrid from "./StandartKagitGrid";
 import StandartRiskMatrisi from "./StandartRiskMatrisi";
+import KaydedilmemisDegisiklikGuard from "./KaydedilmemisDegisiklikGuard";
 
 const LexicalEditor = dynamic(
   () => import("@/app/(AdminUI)/components/Editor/LexicalEditor"),
@@ -330,8 +331,8 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
     setSuccessMsg(null);
   };
 
-  const saveInlineChanges = async () => {
-    if (!loaded || saving || !hasInlineChanges) return;
+  const saveInlineChanges = async (): Promise<boolean> => {
+    if (!loaded || saving || !hasInlineChanges) return false;
     const updates = rows.filter((row) => inlineChanges[row.id]).map((row) => {
       const fields = schema.grouped && !row.baslikId ? schema.groupHeaderFields ?? schema.fields : schema.fields;
       const values = Object.fromEntries(fields.map((field) => [
@@ -345,13 +346,13 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
       );
       if (invalid) {
         setError(`"${invalid.label}" alanı zorunludur.`);
-        return;
+        return false;
       }
       const invalidNumber = fields.find((field) => field.type === "number" && values[field.key] != null &&
         String(values[field.key]).trim() !== "" && !Number.isFinite(Number(values[field.key])));
       if (invalidNumber) {
         setError(`"${invalidNumber.label}" alanı sayı olmalıdır.`);
-        return;
+        return false;
       }
     }
 
@@ -370,8 +371,10 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
           ? { ...entry, ...buildPayload(fields, values, "update", row) } : entry));
       }
       setSuccessMsg("Standart kayıt güncellendi.");
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Standart kayıt kaydedilemedi.");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -951,6 +954,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
           </Button>
         </DialogActions>
       </Dialog>
+      <KaydedilmemisDegisiklikGuard dirty={hasInlineChanges} saving={saving} onSave={saveInlineChanges} />
     </Card>
   );
 };

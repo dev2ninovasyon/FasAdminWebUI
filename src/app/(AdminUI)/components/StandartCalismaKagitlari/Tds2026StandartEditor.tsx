@@ -6,7 +6,6 @@ import {
   Button,
   Card,
   CardContent,
-  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
@@ -33,6 +32,7 @@ import {
   type Tds2026StandartFormDto,
 } from "@/api/StandartCalismaKagitlari/StandartCalismaKagitlariApi";
 import StandartKagitGrid, { type KagitCell, type KagitRow } from "./StandartKagitGrid";
+import KaydedilmemisDegisiklikGuard from "./KaydedilmemisDegisiklikGuard";
 
 const PROCEDURE_STATUSES = ["Evet", "Hayır", "Eksik / Takip", "Uygulanmaz"];
 const numberFormat = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -97,8 +97,6 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
   const [item, setItem] = useState<Tds2026KatalogItem | null>(null);
   const [formValues, setFormValues] = useState<Record<string, unknown>>({});
   const [denetciNotu, setDenetciNotu] = useState("");
-  const [ozellestirildiMi, setOzellestirildiMi] = useState(false);
-  const [surum, setSurum] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -118,8 +116,6 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
       setItem(fallbackCatalog);
     }
     setDenetciNotu(form.denetciNotu ?? "");
-    setOzellestirildiMi(Boolean(form.ozellestirildiMi));
-    setSurum(form.surum);
     setDirty(false);
   };
 
@@ -323,8 +319,8 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
 
   const valueFor = (key: string, fallback = "") => String(formValues[key] ?? fallback);
 
-  const handleSave = async () => {
-    if (!item || !token || saving || !dirty) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!item || !token || saving || !dirty) return false;
     const id = requestId.current;
     setSaving(true);
     setSuccessMsg("");
@@ -336,13 +332,15 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
         formDataJson: JSON.stringify(formValues),
         denetciNotu,
       }, token);
-      if (id !== requestId.current) return;
+      if (id !== requestId.current) return false;
       applyForm(form, item);
       setSuccessMsg("Standart şablon veritabanına kaydedildi.");
+      return true;
     } catch (err) {
       if (id === requestId.current) {
         setError(err instanceof Error ? err.message : "Standart şablon kaydedilemedi.");
       }
+      return false;
     } finally {
       if (id === requestId.current) setSaving(false);
     }
@@ -388,7 +386,7 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
   const columns = verification?.kolonlar ?? [];
   const fifth = verification?.besinciSutun ?? "fark";
   const editableFifth = fifth === "elle" || fifth === "secim";
-  const gridProps = { saving, dirty, onChange: changeValues, onSave: () => void handleSave() };
+  const gridProps = { saving, dirty, onChange: changeValues };
 
   const formRows: KagitRow[] = fields.flatMap((field) => {
     const id = field.alanKod || field.code;
@@ -471,43 +469,47 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
     });
   }
 
-  const hasAnyGrid = Boolean(verification || formRows.length > 0 || procedureRows.length > 0);
-  const resetButton = (
-    <Button
-      size="small"
-      variant="outlined"
-      color="warning"
-      startIcon={<RestartAltIcon />}
-      onClick={() => setResetDialogOpen(true)}
-      disabled={saving}
-    >
-      İlk KGK Şablonuna Sıfırla
-    </Button>
-  );
-
   return (
     <Stack spacing={2} sx={{ minWidth: 0 }}>
       <Card variant="outlined" sx={{ p: 0 }}>
         <CardContent sx={{ px: 2, py: 1.25, "&:last-child": { pb: 1.25 } }}>
-          <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ sm: "center" }} gap={1}>
+          <Stack direction={{ xs: "column", md: "row" }} justifyContent="space-between" alignItems={{ md: "center" }} gap={1.5}>
             <div>
-              <Typography variant="caption" color="text.secondary" display="block">{[item.ref, item.std, item.menu, item.altMenu].filter(Boolean).join(" · ")}</Typography>
+              <Typography variant="caption" color="text.secondary" display="block">{[item.ref, item.std].filter(Boolean).join(" · ")}</Typography>
               <Typography variant="subtitle1" fontWeight={600} lineHeight={1.3}>{item.name}</Typography>
             </div>
-            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" justifyContent={{ sm: "flex-end" }} flexShrink={0}>
-              {surum !== undefined && <Chip size="small" variant="outlined" label={`Sürüm ${surum}`} />}
-              <Chip
+            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" justifyContent={{ md: "flex-end" }} flexShrink={0}>
+              <Button
                 size="small"
                 variant="outlined"
-                color={ozellestirildiMi ? "primary" : "default"}
-                label={ozellestirildiMi ? "Özelleştirilmiş Şablon" : "KGK Varsayılan Şablon"}
-              />
-              {!hasAnyGrid && resetButton}
+                color="warning"
+                startIcon={<RestartAltIcon />}
+                onClick={() => setResetDialogOpen(true)}
+                disabled={saving}
+              >
+                İlk KGK Şablonuna Sıfırla
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<RefreshIcon />}
+                title="Kaydedilmiş şablonu veritabanından yeniden yükler"
+                onClick={() => void loadData()}
+                disabled={saving}
+              >
+                Yenile
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<SaveIcon />}
+                onClick={() => void handleSave()}
+                disabled={saving || !dirty}
+              >
+                {saving ? "Kaydediliyor…" : "Kaydet"}
+              </Button>
             </Stack>
           </Stack>
-          {(item.kgkRehberi || item.amaciVeKgkRehberi) && (
-            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>{item.kgkRehberi || item.amaciVeKgkRehberi}</Typography>
-          )}
         </CardContent>
       </Card>
       {error && <Alert severity="error">{error}</Alert>}
@@ -528,7 +530,6 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
             ]}
             onAdd={() => addCustomRow("verification")}
             onRemove={(id) => removeCustomRow("verification", id)}
-            toolbarRightAction={resetButton}
           />
         )}
         {formRows.length > 0 && (
@@ -546,7 +547,6 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
             ]}
             onAdd={() => addCustomRow("form")}
             onRemove={(id) => removeCustomRow("form", id)}
-            toolbarRightAction={!verification ? resetButton : undefined}
           />
         )}
         {procedureRows.length > 0 && (
@@ -566,7 +566,6 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
             ]}
             onAdd={() => addCustomRow("procedure")}
             onRemove={(id) => removeCustomRow("procedure", id)}
-            toolbarRightAction={!verification && formRows.length === 0 ? resetButton : undefined}
           />
         )}
 
@@ -588,15 +587,7 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
         </PaperSection>
       </Stack>
 
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="flex-end">
-        <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => void loadData()} disabled={saving}>
-          {dirty ? "Değişiklikleri Geri Al" : "Yenile"}
-        </Button>
-        <Button onClick={() => void handleSave()} variant="contained" startIcon={<SaveIcon />} disabled={saving || !dirty}>
-          {saving ? "Kaydediliyor…" : "Standart Şablonu Kaydet"}
-        </Button>
-      </Stack>
-
+      <KaydedilmemisDegisiklikGuard dirty={dirty} saving={saving} onSave={handleSave} />
       <Dialog
         open={resetDialogOpen}
         onClose={() => !saving && setResetDialogOpen(false)}

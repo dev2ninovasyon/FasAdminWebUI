@@ -169,7 +169,11 @@ test("TDS standardını form, prosedür ve doğrulama değerleriyle kaydeder", a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("button", { name: "Standart Şablonu Kaydet" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Standart Şablonu Kaydet" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "İlk KGK Şablonuna Sıfırla", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Yenile", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Kaydet", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Kaydet", exact: true })).toBeDisabled();
   await editGridCell(page, formGrid, 0, 3, "BOBİ FRS");
   await editGridCell(page, formGrid, 1, 3, "2026-12-15");
   await editGridCell(page, formGrid, 0, 0, "Raporlama");
@@ -202,7 +206,7 @@ test("TDS standardını form, prosedür ve doğrulama değerleriyle kaydeder", a
   await editGridCell(page, procedureGrid, 1, 4, "Ek prosedür sorusu");
   await page.getByLabel("Standart Sonuç / Denetçi Notu").fill("Taslak not");
 
-  await page.getByRole("button", { name: "Standart Şablonu Kaydet" }).click();
+  await page.getByRole("button", { name: "Kaydet", exact: true }).click();
   await expect(page.getByText("Standart şablon veritabanına kaydedildi.")).toBeVisible();
   expect(writeCount).toBe(1);
   expect(stored.referansNo).toBe(reference);
@@ -326,7 +330,7 @@ test("hatalı kayıt yüklenirse TDS standart şablonunu kaydetmeye izin vermez"
   await login(page);
   await page.goto(`${editorPath}?tdsRef=${reference}`);
   await expect(page.getByText("Kayıtlı şablon geçerli bir form nesnesi içermiyor.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Standart Şablonu Kaydet" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Kaydet", exact: true })).toHaveCount(0);
 });
 
 test("KYS şablonu bölümler ve üç sütunlu risk tablosuyla görüntülenir", async ({ page }) => {
@@ -364,4 +368,66 @@ test("KYS şablonu bölümler ve üç sütunlu risk tablosuyla görüntülenir",
   await action.press("Enter");
   await page.getByRole("button", { name: "Kaydet", exact: true }).click();
   await expect(page.getByRole("table", { name: "Etik Hükümler" })).toContainText("Beyanları her yıl güncelle");
+});
+
+test("kaydedilmemiş değişiklikle sayfadan ayrılırken uyarı verir", async ({ page }) => {
+  let stored = {
+    id: 9,
+    referansNo: reference,
+    sablonJson: JSON.stringify(catalog[0]),
+    formDataJson: "{}",
+    denetciNotu: "",
+    surum: 1,
+    ozellestirildiMi: false,
+  };
+  let writeCount = 0;
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/Auth/AdminLogin")) return route.fulfill({ json: admin });
+    if (path.endsWith("/Admin/Katalog")) return route.fulfill({ json: catalog });
+    if (path.endsWith("/StandartListe")) {
+      return route.fulfill({ json: [{ referansNo: reference, id: 9, surum: stored.surum, hasContent: stored.ozellestirildiMi }] });
+    }
+    if (path.endsWith("/StandartForm")) return route.fulfill({ json: stored });
+    if (path.endsWith("/StandartKaydet")) {
+      writeCount += 1;
+      stored = { ...request.postDataJSON(), id: 9, surum: stored.surum + 1, ozellestirildiMi: true };
+      return route.fulfill({ json: stored });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await login(page);
+  await page.goto(`${editorPath}?tdsRef=${reference}`);
+  const formGrid = page.getByRole("region", { name: "Çalışma Kağıdı Form Tablosu" });
+  await expect(formGrid).toBeVisible();
+
+  await editGridCell(page, formGrid, 0, 2, "Değişen etiket");
+  await page.getByRole("link", { name: "Metodoloji Listesine Dön" }).click();
+
+  const dialog = page.getByRole("alertdialog").filter({ hasText: "Kaydedilmemiş Değişiklikler" });
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${editorPath}\\?tdsRef=${reference}`));
+
+  await dialog.getByRole("button", { name: "Vazgeç" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${editorPath}\\?tdsRef=${reference}`));
+  await expect(formGrid.locator(".ht_master .htCore > tbody[role=rowgroup]")).toContainText("Değişen etiket");
+
+  await page.getByRole("link", { name: "Metodoloji Listesine Dön" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Kaydetmeden Çık" }).click();
+  await page.waitForURL(`**${methodologyPath}**`);
+  expect(writeCount).toBe(0);
+
+  await page.goto(`${editorPath}?tdsRef=${reference}`);
+  await expect(formGrid).toBeVisible();
+  await editGridCell(page, formGrid, 0, 2, "Kaydedilip çıkılan etiket");
+  await page.getByRole("link", { name: "Metodoloji Listesine Dön" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Kaydet ve Çık" }).click();
+  await page.waitForURL(`**${methodologyPath}**`);
+  expect(writeCount).toBe(1);
+  expect(JSON.parse(stored.sablonJson).fields[0].etiket).toBe("Kaydedilip çıkılan etiket");
 });
