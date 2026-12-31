@@ -15,6 +15,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import HistoryIcon from "@mui/icons-material/History";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SaveIcon from "@mui/icons-material/Save";
@@ -32,6 +33,7 @@ import {
 } from "@/api/StandartCalismaKagitlari/StandartCalismaKagitlariApi";
 import StandartKagitGrid, { type KagitCell, type KagitRow } from "./StandartKagitGrid";
 import KaydedilmemisDegisiklikGuard from "./KaydedilmemisDegisiklikGuard";
+import Tds2026SurumGecmisDialog from "./Tds2026SurumGecmisDialog";
 
 const PROCEDURE_STATUSES = ["Evet", "Hayır", "Eksik / Takip", "Uygulanmaz"];
 const numberFormat = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -88,9 +90,16 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [activeSurum, setActiveSurum] = useState(1);
+  const [activeSnapshot, setActiveSnapshot] = useState<{ sablonJson: string; formDataJson: string }>({
+    sablonJson: "{}",
+    formDataJson: "{}",
+  });
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const applyForm = (form: Tds2026StandartFormDto, fallbackCatalog?: Tds2026KatalogItem) => {
-    setFormValues(readJsonObject(form.formDataJson, "Kayıtlı şablon geçerli bir form nesnesi içermiyor."));
+    const parsedValues = readJsonObject(form.formDataJson, "Kayıtlı şablon geçerli bir form nesnesi içermiyor.");
+    setFormValues(parsedValues);
     if (form.sablonJson) {
       const parsedTemplate = readJsonObject(
         form.sablonJson,
@@ -100,6 +109,11 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
     } else if (fallbackCatalog) {
       setItem(fallbackCatalog);
     }
+    setActiveSurum(form.surum ?? 1);
+    setActiveSnapshot({
+      sablonJson: form.sablonJson ?? (fallbackCatalog ? JSON.stringify(fallbackCatalog) : "{}"),
+      formDataJson: form.formDataJson ?? "{}",
+    });
     setDenetciNotu(form.denetciNotu ?? "");
     setDirty(false);
   };
@@ -467,6 +481,15 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
               <Button
                 size="small"
                 variant="outlined"
+                startIcon={<HistoryIcon />}
+                onClick={() => setHistoryOpen(true)}
+                disabled={saving}
+              >
+                Sürüm Geçmişi
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
                 color="warning"
                 startIcon={<RestartAltIcon />}
                 onClick={() => setResetDialogOpen(true)}
@@ -557,6 +580,22 @@ export default function Tds2026StandartEditor({ referansNo }: { referansNo: stri
       </Stack>
 
       <KaydedilmemisDegisiklikGuard dirty={dirty} saving={saving} onSave={handleSave} />
+      <Tds2026SurumGecmisDialog
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        referansNo={item.ref}
+        aktifSurum={activeSurum}
+        aktifSablonJson={activeSnapshot.sablonJson}
+        aktifFormDataJson={activeSnapshot.formDataJson}
+        dirty={dirty}
+        token={token}
+        onRestored={(restored, hedefSurum) => {
+          applyForm(restored, item);
+          setDirty(false);
+          setSuccessMsg(`v${hedefSurum} içeriği v${restored.surum ?? activeSurum + 1} olarak geri yüklendi.`);
+          setHistoryOpen(false);
+        }}
+      />
       <Dialog
         open={resetDialogOpen}
         onClose={() => !saving && setResetDialogOpen(false)}

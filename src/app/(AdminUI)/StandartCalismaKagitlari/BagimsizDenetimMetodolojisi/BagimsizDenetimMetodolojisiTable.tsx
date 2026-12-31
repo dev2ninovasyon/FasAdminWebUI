@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
-  Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControlLabel,
+  Alert, Box, Button, Card, CardContent, CircularProgress, FormControlLabel,
   IconButton, Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TextField, Typography,
 } from "@mui/material";
@@ -15,7 +15,7 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import { useSelector } from "@/store/hooks";
 import { getDenetimDosya } from "@/api/DenetimDosya";
 import {
-  getTds2026Katalog, getTds2026StandartListe, type Tds2026KatalogItem, type Tds2026StandartListeItem,
+  getTds2026Katalog, type Tds2026KatalogItem,
 } from "@/api/StandartCalismaKagitlari/StandartCalismaKagitlariApi";
 import { resolveStandartTargets } from "@/data/standartCalismaKagitlariRegistry";
 import { normalizeTr, type DenetimDosyaNode } from "@/data/standartMetodolojiHelpers";
@@ -29,7 +29,6 @@ interface MethodologyNode {
   reference?: string;
   standard?: string;
   href?: string;
-  state?: string;
   children?: MethodologyNode[];
 }
 
@@ -45,8 +44,7 @@ function routeKey(url?: string | null) {
 function buildMethodology(
   catalog: Tds2026KatalogItem[],
   tree: DenetimDosyaNode[],
-  type: DenetimTuru,
-  customized: Set<string>
+  type: DenetimTuru
 ): MethodologyNode[] {
   const legacyByPath = new Map<string, MethodologyNode[]>();
   const classicNodes = (nodes: DenetimDosyaNode[], parentName = ""): MethodologyNode[] =>
@@ -59,7 +57,6 @@ function buildMethodology(
         href: target.editable ? editor({
           kod: node.code || "", url: node.url || "", baslik: node.name, parentName, denetimTuru: type,
         }) : undefined,
-        state: target.editable ? "Klasik şablon" : target.reason,
         children: classicNodes(node.children ?? [], node.name),
       };
       const path = routeKey(node.url);
@@ -101,7 +98,6 @@ function buildMethodology(
     group.children?.push({
       id: `tds-${paper.ref}`, name: paper.name, code: paper.ref, standard: paper.std,
       href: editor({ tdsRef: paper.ref, baslik: paper.name, denetimTuru: type }),
-      state: customized.has(paper.ref.toLowerCase()) ? "Özelleştirilmiş şablon" : "TDS 2026 şablonu",
       children,
     });
   }
@@ -136,7 +132,6 @@ export default function BagimsizDenetimMetodolojisiTable() {
   const [type, setType] = useState<DenetimTuru>(params.get("denetimTuru") === "Bobi" ? "Bobi" : "Tfrs");
   const [classic, setClassic] = useState<DenetimDosyaNode[]>([]);
   const [catalog, setCatalog] = useState<Tds2026KatalogItem[]>([]);
-  const [standards, setStandards] = useState<Tds2026StandartListeItem[]>([]);
   const [classicError, setClassicError] = useState("");
   const [catalogError, setCatalogError] = useState("");
   const [classicLoading, setClassicLoading] = useState(true);
@@ -166,22 +161,19 @@ export default function BagimsizDenetimMetodolojisiTable() {
     let active = true;
     setCatalogLoading(true);
     setCatalogError("");
-    Promise.allSettled([getTds2026Katalog(token), getTds2026StandartListe(token)]).then(([papers, saved]) => {
-      if (!active) return;
-      if (papers.status === "fulfilled") setCatalog(papers.value);
-      if (saved.status === "fulfilled") setStandards(saved.value);
-      const failure = papers.status === "rejected" ? papers : saved.status === "rejected" ? saved : undefined;
-      if (failure) setCatalogError(failure.reason instanceof Error ? failure.reason.message : "TDS 2026 standartları alınamadı.");
-      setCatalogLoading(false);
-    });
+    getTds2026Katalog(token).then((papers) => {
+      if (active) setCatalog(papers);
+    }).catch((error: unknown) => {
+      if (active) setCatalogError(error instanceof Error ? error.message : "TDS 2026 standartları alınamadı.");
+    }).finally(() => { if (active) setCatalogLoading(false); });
     return () => { active = false; };
   }, [token, reload]);
 
   const query = normalizeTr(search);
   const rows = useMemo(() => filterTree(
-    buildMethodology(catalog, classic, type, new Set(standards.filter((item) => item.hasContent).map((item) => item.referansNo.toLowerCase()))),
+    buildMethodology(catalog, classic, type),
     query, editableOnly
-  ), [catalog, classic, type, standards, query, editableOnly]);
+  ), [catalog, classic, type, query, editableOnly]);
 
   const renderRows = (nodes: MethodologyNode[], level = 0) => nodes.map((row) => {
     const expandable = Boolean(row.children?.length);
@@ -207,7 +199,6 @@ export default function BagimsizDenetimMetodolojisiTable() {
           </TableCell>
           <TableCell>{row.code || row.reference}</TableCell>
           <TableCell>{row.standard}</TableCell>
-          <TableCell>{row.state && <Chip size="small" variant="outlined" color={row.href ? "primary" : "default"} label={row.state} />}</TableCell>
           <TableCell align="right">
             {row.href && (
               <Button component={Link} href={row.href} prefetch={false} variant="outlined" size="small" startIcon={<EditOutlinedIcon />}>
@@ -249,7 +240,6 @@ export default function BagimsizDenetimMetodolojisiTable() {
                     <TableCell>Çalışma Kağıdı / Bölüm</TableCell>
                     <TableCell sx={{ width: 150 }}>Kod / Referans</TableCell>
                     <TableCell sx={{ width: 160 }}>BDS / Standart</TableCell>
-                    <TableCell sx={{ width: 215 }}>Standart Durumu</TableCell>
                     <TableCell align="right" sx={{ width: 175 }}>İşlem</TableCell>
                   </TableRow>
                 </TableHead>

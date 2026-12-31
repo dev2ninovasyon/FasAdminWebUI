@@ -107,8 +107,8 @@ test("TDS standardını form, prosedür ve doğrulama değerleriyle kaydeder", a
   await expect(page.getByRole("tablist")).toHaveCount(0);
   await expect(page.getByRole("row", { name: /Denetim Kanıtları/ })).toBeVisible();
   const initialRow = page.getByRole("row", { name: /İç Kontrol Eksiklikleri/ });
-  await expect(initialRow).toContainText("TDS 2026 şablonu");
-  await expect(initialRow).not.toContainText("Özelleştirilmiş şablon");
+  await expect(page.getByRole("columnheader", { name: "Standart Durumu" })).toHaveCount(0);
+  await expect(initialRow).toBeVisible();
   await page.getByRole("button", { name: "Tümünü Daralt" }).click();
   await expect(page.getByRole("row", { name: /İç Kontrol Eksiklikleri/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Tümünü Aç" }).click();
@@ -276,8 +276,6 @@ test("TDS standardını form, prosedür ve doğrulama değerleriyle kaydeder", a
   await page.getByRole("link", { name: "Metodoloji Listesine Dön" }).click();
   const resetRow = page.getByRole("row", { name: /İç Kontrol Eksiklikleri/ });
   await expect(resetRow).toBeVisible();
-  await expect(resetRow).toContainText("TDS 2026 şablonu");
-  await expect(resetRow).not.toContainText("Özelleştirilmiş şablon");
 });
 
 test("klasik BOBİ standardını açar, kaydeder ve listeye döner", async ({ page }) => {
@@ -432,4 +430,140 @@ test("kaydedilmemiş değişiklikle sayfadan ayrılırken uyarı verir", async (
   await page.waitForURL(`**${methodologyPath}**`);
   expect(writeCount).toBe(1);
   expect(JSON.parse(stored.sablonJson).fields[0].etiket).toBe("Kaydedilip çıkılan etiket");
+});
+
+test("sürüm geçmişini görüntüler ve eski sürüme geri döner", async ({ page }) => {
+  const v1Template = catalog[0];
+  const v2Template = {
+    ...catalog[0],
+    fields: [
+      { ...catalog[0].fields[0], etiket: "V2 Çerçeve Etiketi" },
+      ...catalog[0].fields.slice(1),
+    ],
+  };
+  const v3Template = {
+    ...catalog[0],
+    fields: [
+      { ...catalog[0].fields[0], etiket: "V3 Güncel Etiketi" },
+      ...catalog[0].fields.slice(1),
+    ],
+  };
+
+  let stored = {
+    id: 9,
+    referansNo: reference,
+    sablonJson: JSON.stringify(v3Template),
+    formDataJson: "{}",
+    denetciNotu: "",
+    surum: 3,
+    ozellestirildiMi: true,
+  };
+
+  const versions = [
+    {
+      id: 3,
+      referansNo: reference,
+      surum: 3,
+      sablonJson: JSON.stringify(v3Template),
+      formDataJson: "{}",
+      denetciNotu: "",
+      ozellestirildiMi: true,
+      islemTuru: "Guncelleme",
+      olusturanKullaniciAdi: "Admin B",
+      olusturmaTarihi: "2026-12-31T12:00:00Z",
+    },
+    {
+      id: 2,
+      referansNo: reference,
+      surum: 2,
+      sablonJson: JSON.stringify(v2Template),
+      formDataJson: '{"SEC":"TFRS"}',
+      denetciNotu: "",
+      ozellestirildiMi: true,
+      islemTuru: "Guncelleme",
+      degisiklikNotu: "V2 düzenlemesi",
+      olusturanKullaniciAdi: "Admin A",
+      olusturmaTarihi: "2026-12-30T10:00:00Z",
+    },
+    {
+      id: 1,
+      referansNo: reference,
+      surum: 1,
+      sablonJson: JSON.stringify(v1Template),
+      formDataJson: "{}",
+      denetciNotu: "",
+      ozellestirildiMi: false,
+      islemTuru: "Seed",
+      olusturanKullaniciAdi: "KGK Varsayılan",
+      olusturmaTarihi: "2026-12-29T08:00:00Z",
+    },
+  ];
+
+  let restorePayload: Record<string, unknown> | null = null;
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    if (path.endsWith("/Auth/AdminLogin")) return route.fulfill({ json: admin });
+    if (path.endsWith("/Admin/Katalog")) return route.fulfill({ json: catalog });
+    if (path.endsWith("/StandartListe")) {
+      return route.fulfill({ json: [{ referansNo: reference, id: 9, surum: stored.surum, hasContent: stored.ozellestirildiMi }] });
+    }
+    if (path.endsWith("/StandartForm")) return route.fulfill({ json: stored });
+    if (path.endsWith("/StandartGecmis")) {
+      return route.fulfill({
+        json: versions.map(({ sablonJson: _s, formDataJson: _f, denetciNotu: _n, ...meta }) => ({
+          ...meta,
+          aktifMi: meta.surum === stored.surum,
+        })),
+      });
+    }
+    if (path.endsWith("/StandartGecmisDetay")) {
+      const target = Number(url.searchParams.get("surum"));
+      const found = versions.find((v) => v.surum === target);
+      return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: { message: "Yok" } });
+    }
+    if (path.endsWith("/StandartSurumeDon")) {
+      restorePayload = request.postDataJSON();
+      const target = versions.find((v) => v.surum === restorePayload?.hedefSurum);
+      stored = {
+        id: 9,
+        referansNo: reference,
+        sablonJson: target!.sablonJson,
+        formDataJson: target!.formDataJson,
+        denetciNotu: target!.denetciNotu,
+        surum: 4,
+        ozellestirildiMi: target!.ozellestirildiMi,
+      };
+      return route.fulfill({ json: stored });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await login(page);
+  await page.goto(`${editorPath}?tdsRef=${reference}`);
+  const formGrid = page.getByRole("region", { name: "Çalışma Kağıdı Form Tablosu" });
+  await expect(formGrid.locator(".ht_master .htCore > tbody[role=rowgroup]")).toContainText("V3 Güncel Etiketi");
+
+  await page.getByRole("button", { name: "Sürüm Geçmişi" }).click();
+  const dialog = page.getByRole("dialog", { name: new RegExp(`Sürüm Geçmişi — ${reference}`) });
+  await expect(dialog).toBeVisible();
+  const list = dialog.getByRole("list", { name: "Şablon sürümleri" });
+  await expect(list).toContainText("v3");
+  await expect(list).toContainText("Aktif");
+  await expect(list).toContainText("v2");
+  await expect(list).toContainText("v1");
+
+  await list.getByRole("button", { name: /v2/ }).click();
+  await expect(dialog).toContainText("Form alanı farklı: V2 Çerçeve Etiketi");
+  await expect(dialog).toContainText("Varsayılan yanıt değeri farklı");
+
+  await dialog.getByRole("button", { name: "Bu Sürüme Dön" }).click();
+  const confirmDialog = page.getByRole("alertdialog").filter({ hasText: "Sürüme Geri Dön" });
+  await expect(confirmDialog).toContainText("v2 içeriği geçmiş silinmeden v4 olarak");
+  await confirmDialog.getByRole("button", { name: "Geri Yükle" }).click();
+
+  await expect(page.getByText("v2 içeriği v4 olarak geri yüklendi.")).toBeVisible();
+  expect(restorePayload).toEqual({ referansNo: reference, hedefSurum: 2 });
+  await expect(formGrid.locator(".ht_master .htCore > tbody[role=rowgroup]")).toContainText("V2 Çerçeve Etiketi");
 });
