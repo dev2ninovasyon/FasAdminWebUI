@@ -1,214 +1,507 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
-  Box,
   Button,
   Card,
   CardContent,
-  Chip,
   CircularProgress,
-  Divider,
-  FormControl,
-  InputLabel,
-  MenuItem,
-  Paper,
-  Select,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TextField,
   Typography,
 } from "@mui/material";
+import HistoryIcon from "@mui/icons-material/History";
 import RefreshIcon from "@mui/icons-material/Refresh";
+import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SaveIcon from "@mui/icons-material/Save";
 import { useSelector } from "@/store/hooks";
-import { AppState } from "@/store/store";
 import {
   getTds2026Katalog,
   getTds2026StandartForm,
+  resetTds2026StandartForm,
   saveTds2026StandartForm,
-  Tds2026KatalogFormField,
-  Tds2026KatalogItem,
-  Tds2026KatalogProcedure,
+  type Tds2026DogrulamaSatiri,
+  type Tds2026KatalogFormField,
+  type Tds2026KatalogItem,
+  type Tds2026KatalogProcedure,
+  type Tds2026StandartFormDto,
 } from "@/api/StandartCalismaKagitlari/StandartCalismaKagitlariApi";
+import StandartKagitGrid, { type KagitCell, type KagitRow } from "./StandartKagitGrid";
+import KaydedilmemisDegisiklikGuard from "./KaydedilmemisDegisiklikGuard";
+import Tds2026SurumGecmisDialog from "./Tds2026SurumGecmisDialog";
 
-interface NormalizedField {
-  code: string;
-  section: string;
-  label: string;
-  type: string;
-  required: string;
-  options: string[];
-  ruleNote: string;
-  std: string;
+const PROCEDURE_STATUSES = ["Evet", "Hayır", "Eksik / Takip", "Uygulanmaz"];
+const numberFormat = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const TEMPLATE_PREFIX = "__TPL__:";
+type Section = "form" | "procedure" | "verification";
+
+function verificationAmount(value: string) {
+  const normalized = value.includes(",") ? value.replaceAll(".", "").replace(",", ".") : value;
+  const amount = Number(normalized);
+  return Number.isFinite(amount) ? amount : 0;
 }
 
-const normalizeField = (f: Tds2026KatalogFormField): NormalizedField => {
-  const rawOptions = f.options ?? f.secenekler;
-  let options: string[] = [];
-  if (Array.isArray(rawOptions)) {
-    options = rawOptions.map((x) => String(x).trim()).filter(Boolean);
-  } else if (typeof rawOptions === "string") {
-    const trimmed = rawOptions.trim();
-    if (trimmed === "Evet / Hayır") {
-      options = ["Evet", "Hayır"];
-    } else if (trimmed.includes("/") && !trimmed.includes("Zorunlu Metin") && !trimmed.includes("TL/USD/EUR")) {
-      const split = trimmed.split("/").map((x) => x.trim()).filter(Boolean);
-      if (split.length >= 2 && split.length <= 5 && split.every((s) => s.length <= 32)) {
-        options = split;
-      }
+function fieldOptions(field: Tds2026KatalogFormField, type: string) {
+  if (type.includes("evet") && type.includes("hayır")) return ["Evet", "Hayır"];
+  const raw = field.options ?? field.secenekler;
+  if (Array.isArray(raw)) return raw;
+  return raw && type.includes("tekli seçim") ? raw.split(";").map((option) => option.trim()).filter(Boolean) : [];
+}
+
+const cell = (value: unknown, field?: string, options?: string[], type?: KagitCell["type"]): KagitCell =>
+  ({ value: String(value ?? ""), field, options, type });
+const tplField = (section: Section, id: string, property: string) =>
+  `${TEMPLATE_PREFIX}${section}:${encodeURIComponent(id)}:${property}`;
+
+function readJsonObject(json: string, errorMessage: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
     }
+  } catch {
+    // Eski veya geçersiz veriyi boş bir şablonla üzerine yazmaya izin verme.
   }
-  return {
-    code: f.code || f.alanKod || "",
-    section: f.section || f.bolum || "",
-    label: f.label || f.etiket || f.alanKod || "",
-    type: f.type || f.tip || "Metin",
-    required: f.required || f.zorunlu || "",
-    options,
-    ruleNote: f.kuralEngel || "",
-    std: f.standart || "",
-  };
-};
+  throw new Error(errorMessage);
+}
 
-export const Tds2026StandartEditor: React.FC<{ referansNo: string }> = ({
-  referansNo,
-}) => {
-  const user = useSelector((state: AppState) => state.userReducer);
-  const token = user?.token;
+function getFields(template: Tds2026KatalogItem): Tds2026KatalogFormField[] {
+  return template.fields ?? template.formFields ?? [];
+}
 
+function getProcedures(template: Tds2026KatalogItem): Tds2026KatalogProcedure[] {
+  return template.prosedurler ?? template.procedures ?? [];
+}
+
+export default function Tds2026StandartEditor({ referansNo }: { referansNo: string }) {
+  const token = useSelector((state) => state.userReducer.token);
+  const requestId = useRef(0);
   const [item, setItem] = useState<Tds2026KatalogItem | null>(null);
-  const [formValues, setFormValues] = useState<Record<string, any>>({});
+  const [formValues, setFormValues] = useState<Record<string, unknown>>({});
   const [denetciNotu, setDenetciNotu] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [error, setError] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [activeSurum, setActiveSurum] = useState(1);
+  const [activeSnapshot, setActiveSnapshot] = useState<{ sablonJson: string; formDataJson: string }>({
+    sablonJson: "{}",
+    formDataJson: "{}",
+  });
+  const [historyOpen, setHistoryOpen] = useState(false);
 
-  const normalizedFields = useMemo<NormalizedField[]>(() => {
-    const raw = item?.fields ?? item?.formFields ?? [];
-    return raw.map(normalizeField).filter((f) => Boolean(f.code));
-  }, [item]);
-
-  const procedures = useMemo<Tds2026KatalogProcedure[]>(() => {
-    return item?.prosedurler ?? item?.procedures ?? [];
-  }, [item]);
+  const applyForm = (form: Tds2026StandartFormDto, fallbackCatalog?: Tds2026KatalogItem) => {
+    const parsedValues = readJsonObject(form.formDataJson, "Kayıtlı şablon geçerli bir form nesnesi içermiyor.");
+    setFormValues(parsedValues);
+    if (form.sablonJson) {
+      const parsedTemplate = readJsonObject(
+        form.sablonJson,
+        "Kayıtlı şablon tanımı geçerli bir JSON nesnesi içermiyor."
+      ) as unknown as Tds2026KatalogItem;
+      setItem({ ...parsedTemplate, ref: parsedTemplate.ref || form.referansNo });
+    } else if (fallbackCatalog) {
+      setItem(fallbackCatalog);
+    }
+    setActiveSurum(form.surum ?? 1);
+    setActiveSnapshot({
+      sablonJson: form.sablonJson ?? (fallbackCatalog ? JSON.stringify(fallbackCatalog) : "{}"),
+      formDataJson: form.formDataJson ?? "{}",
+    });
+    setDenetciNotu(form.denetciNotu ?? "");
+    setDirty(false);
+  };
 
   const loadData = useCallback(async () => {
-    if (!referansNo) return;
+    if (!token) return;
+    const id = ++requestId.current;
     setLoading(true);
-    setError(null);
+    setItem(null);
+    setError("");
+    setSuccessMsg("");
     try {
-      const [katalog, formDto] = await Promise.all([
-        getTds2026Katalog(token),
-        getTds2026StandartForm(referansNo, token),
-      ]);
-      const matched =
-        katalog.find((k) => k.ref.toLowerCase() === referansNo.trim().toLowerCase()) ||
-        null;
-      setItem(matched);
-
-      let parsed: Record<string, any> = {};
-      if (formDto?.formDataJson) {
-        try {
-          const obj = JSON.parse(formDto.formDataJson);
-          if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-            parsed = obj;
-          }
-        } catch {
-          parsed = {};
-        }
+      const form = await getTds2026StandartForm(referansNo, token);
+      let fallbackCatalog: Tds2026KatalogItem | undefined;
+      if (!form.sablonJson) {
+        const catalog = await getTds2026Katalog(token);
+        fallbackCatalog = catalog.find((entry) => entry.ref.toLowerCase() === referansNo.trim().toLowerCase());
+        if (!fallbackCatalog) throw new Error("Bu referansa ait TDS 2026 çalışma kağıdı bulunamadı.");
       }
-      setFormValues(parsed);
-      setDenetciNotu(formDto?.denetciNotu ?? matched?.sonucSablonu ?? "");
-    } catch (err: any) {
-      setError(err?.message || "TDS 2026 standart şablonu yüklenemedi.");
+      if (id !== requestId.current) return;
+      applyForm(form, fallbackCatalog);
+    } catch (err) {
+      if (id === requestId.current) {
+        setError(err instanceof Error ? err.message : "Standart şablon yüklenemedi.");
+      }
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }, [referansNo, token]);
 
   useEffect(() => {
     void loadData();
+    return () => { requestId.current += 1; };
   }, [loadData]);
 
-  const handleSave = async () => {
+  const changeValues = (patch: Record<string, string>) => {
+    const valuePatch: Record<string, string> = {};
+    const templateEdits: Array<{ section: Section; id: string; property: string; value: string }> = [];
+
+    for (const [key, value] of Object.entries(patch)) {
+      if (key.startsWith(TEMPLATE_PREFIX)) {
+        const rest = key.slice(TEMPLATE_PREFIX.length);
+        const firstSep = rest.indexOf(":");
+        const lastSep = rest.lastIndexOf(":");
+        if (firstSep > 0 && lastSep > firstSep) {
+          const section = rest.slice(0, firstSep) as Section;
+          const id = decodeURIComponent(rest.slice(firstSep + 1, lastSep));
+          const property = rest.slice(lastSep + 1);
+          templateEdits.push({ section, id, property, value });
+          if (section === "verification" && property === "kalem") {
+            valuePatch[`TBL:${id}:KALEM`] = value;
+          }
+          continue;
+        }
+      }
+      valuePatch[key] = value;
+    }
+
+    if (templateEdits.length > 0) {
+      setItem((current) => {
+        if (!current) return current;
+        const next: Tds2026KatalogItem = { ...current };
+        for (const edit of templateEdits) {
+          if (edit.section === "form") {
+            const list = [...getFields(next)];
+            const idx = list.findIndex((f) => (f.alanKod || f.code) === edit.id);
+            if (idx >= 0) {
+              const target = { ...list[idx] };
+              if (edit.property === "bolum") target.bolum = edit.value;
+              else if (edit.property === "kod") target.gorunenKod = edit.value;
+              else if (edit.property === "etiket") target.etiket = edit.value;
+              else if (edit.property === "zorunlu") target.zorunlu = edit.value;
+              else if (edit.property === "kural") target.kuralEngel = edit.value;
+              list[idx] = target;
+              next.fields = list;
+            }
+          } else if (edit.section === "procedure") {
+            const list = [...getProcedures(next)];
+            const idx = list.findIndex((p) => p.refNo === edit.id);
+            if (idx >= 0) {
+              const target = { ...list[idx] };
+              if (edit.property === "ref") target.gorunenRef = edit.value;
+              else if (edit.property === "risk") target.risk = edit.value;
+              else if (edit.property === "standartRef") target.standartRef = edit.value;
+              else if (edit.property === "beyan") target.yonetimBeyani = edit.value;
+              else if (edit.property === "soru") {
+                target.soru = edit.value;
+                target.kgkAciklama = "";
+              }
+              list[idx] = target;
+              next.prosedurler = list;
+            }
+          } else if (edit.section === "verification" && next.dogrulamaTablosu) {
+            const rows = [...(next.dogrulamaTablosu.satirlar ?? [])];
+            const idx = rows.findIndex((r) => r.refNo === edit.id);
+            if (idx >= 0) {
+              const target: Tds2026DogrulamaSatiri = { ...rows[idx] };
+              if (edit.property === "ref") target.gorunenRef = edit.value;
+              else if (edit.property === "kalem") target.kalem = edit.value;
+              else if (edit.property === "sonuc") target.sonucOverride = edit.value;
+              rows[idx] = target;
+              next.dogrulamaTablosu = { ...next.dogrulamaTablosu, satirlar: rows };
+            }
+          }
+        }
+        return next;
+      });
+    }
+
+    if (Object.keys(valuePatch).length > 0) {
+      setFormValues((current) => ({ ...current, ...valuePatch }));
+    }
+    setDirty(true);
+    setSuccessMsg("");
+  };
+
+  const addCustomRow = (section: Section) => {
+    setItem((current) => {
+      if (!current) return current;
+      const next: Tds2026KatalogItem = { ...current };
+      if (section === "form") {
+        const list = [...getFields(next)];
+        const used = new Set(list.map((f) => f.alanKod || f.code));
+        let seq = 1;
+        while (used.has(`${next.ref}-EK-${seq}`)) seq += 1;
+        const alanKod = `${next.ref}-EK-${seq}`;
+        list.push({
+          alanKod,
+          bolum: "Ek Alanlar",
+          etiket: "",
+          tip: "Metin",
+          zorunlu: "Opsiyonel",
+          kuralEngel: "",
+          ozel: true,
+        });
+        next.fields = list;
+      } else if (section === "procedure") {
+        const list = [...getProcedures(next)];
+        const used = new Set(list.map((p) => p.refNo));
+        let seq = 1;
+        while (used.has(`EK-P${seq}`)) seq += 1;
+        list.push({
+          refNo: `EK-P${seq}`,
+          risk: "Orta",
+          standartRef: "",
+          yonetimBeyani: "",
+          soru: "",
+          kgkAciklama: "",
+          ozel: true,
+        });
+        next.prosedurler = list;
+      } else if (section === "verification" && next.dogrulamaTablosu) {
+        const list = [...(next.dogrulamaTablosu.satirlar ?? [])];
+        const used = new Set(list.map((r) => r.refNo));
+        let seq = 1;
+        while (used.has(`EK-${seq}`)) seq += 1;
+        list.push({
+          refNo: `EK-${seq}`,
+          kalem: "",
+          c1Default: "",
+          c2Default: "",
+          notDefault: "",
+          kalemDuzenlenebilir: true,
+          ozel: true,
+        });
+        next.dogrulamaTablosu = { ...next.dogrulamaTablosu, satirlar: list };
+      }
+      return next;
+    });
+    setDirty(true);
+    setSuccessMsg("");
+  };
+
+  const removeCustomRow = (section: Section, removeId: string) => {
+    setItem((current) => {
+      if (!current) return current;
+      const next: Tds2026KatalogItem = { ...current };
+      if (section === "form") {
+        next.fields = getFields(next).filter((f) => (f.alanKod || f.code) !== removeId);
+      } else if (section === "procedure") {
+        next.prosedurler = getProcedures(next).filter((p) => p.refNo !== removeId);
+      } else if (section === "verification" && next.dogrulamaTablosu) {
+        next.dogrulamaTablosu = {
+          ...next.dogrulamaTablosu,
+          satirlar: (next.dogrulamaTablosu.satirlar ?? []).filter((r) => r.refNo !== removeId),
+        };
+      }
+      return next;
+    });
+    setFormValues((current) => {
+      const next = { ...current };
+      for (const key of Object.keys(next)) {
+        if (section === "form" && key === removeId) delete next[key];
+        if (section === "procedure" && key.startsWith(`PROC:${removeId}:`)) delete next[key];
+        if (section === "verification" && key.startsWith(`TBL:${removeId}:`)) delete next[key];
+      }
+      return next;
+    });
+    setDirty(true);
+    setSuccessMsg("");
+  };
+
+  const valueFor = (key: string, fallback = "") => String(formValues[key] ?? fallback);
+
+  const handleSave = async (): Promise<boolean> => {
+    if (!item || !token || saving || !dirty) return false;
+    const id = requestId.current;
     setSaving(true);
-    setError(null);
-    setSuccessMsg(null);
+    setSuccessMsg("");
+    setError("");
     try {
-      await saveTds2026StandartForm(
-        {
-          referansNo,
-          formDataJson: JSON.stringify(formValues),
-          denetciNotu,
-        },
-        token
-      );
-      setSuccessMsg("TDS 2026 standart şablonu kaydedildi (DenetciId/DenetlenenId/Yıl = 0).");
-      await loadData();
-    } catch (err: any) {
-      setError(err?.message || "TDS 2026 standart şablonu kaydedilemedi.");
+      const form = await saveTds2026StandartForm({
+        referansNo: item.ref,
+        sablonJson: JSON.stringify(item),
+        formDataJson: JSON.stringify(formValues),
+        denetciNotu,
+      }, token);
+      if (id !== requestId.current) return false;
+      applyForm(form, item);
+      setSuccessMsg("Standart şablon veritabanına kaydedildi.");
+      return true;
+    } catch (err) {
+      if (id === requestId.current) {
+        setError(err instanceof Error ? err.message : "Standart şablon kaydedilemedi.");
+      }
+      return false;
     } finally {
-      setSaving(false);
+      if (id === requestId.current) setSaving(false);
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    if (!item || !token || saving) return;
+    const id = requestId.current;
+    setResetDialogOpen(false);
+    setSaving(true);
+    setSuccessMsg("");
+    setError("");
+    try {
+      const form = await resetTds2026StandartForm(item.ref, token);
+      if (id !== requestId.current) return;
+      applyForm(form, item);
+      setSuccessMsg("İlk KGK şablonuna sıfırlandı.");
+    } catch (err) {
+      if (id === requestId.current) {
+        setError(err instanceof Error ? err.message : "Şablon sıfırlanamadı.");
+      }
+    } finally {
+      if (id === requestId.current) setSaving(false);
     }
   };
 
   if (loading) {
+    return <Stack alignItems="center" py={4}><CircularProgress size={24} aria-label="Standart şablon yükleniyor" /></Stack>;
+  }
+
+  if (!item) {
     return (
-      <Stack direction="row" spacing={1.5} alignItems="center" py={4} justifyContent="center">
-        <CircularProgress size={22} />
-        <Typography variant="body2" color="text.secondary">
-          TDS 2026 standart formu yükleniyor...
-        </Typography>
+      <Stack spacing={2} alignItems="flex-start">
+        <Alert severity="error">{error}</Alert>
+        <Button variant="outlined" onClick={() => void loadData()}>Yeniden Dene</Button>
       </Stack>
     );
   }
 
-  return (
-    <Stack spacing={2.5}>
-      <Card variant="outlined">
-        <CardContent>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            justifyContent="space-between"
-            alignItems={{ xs: "flex-start", md: "center" }}
-            spacing={1.5}
-          >
-            <Box>
-              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                <Chip size="small" label={referansNo} color="primary" />
-                {item?.std ? <Chip size="small" label={item.std} variant="outlined" /> : null}
-                {item?.required ? (
-                  <Chip size="small" label={item.required} variant="outlined" />
-                ) : null}
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label="TDS 2026 Standart Şablon (0 / 0 / 0)"
-                />
-              </Stack>
-              <Typography variant="h6" mt={1}>
-                {item?.name || `TDS 2026 Kağıdı — ${referansNo}`}
-              </Typography>
-              {item?.menu ? (
-                <Typography variant="caption" color="text.secondary">
-                  {item.menu} {item.altMenu ? `> ${item.altMenu}` : ""}
-                </Typography>
-              ) : null}
-            </Box>
+  const fields = getFields(item);
+  const procedures = getProcedures(item);
+  const verification = item.dogrulamaTablosu;
+  const columns = verification?.kolonlar ?? [];
+  const fifth = verification?.besinciSutun ?? "fark";
+  const editableFifth = fifth === "elle" || fifth === "secim";
+  const gridProps = { saving, dirty, onChange: changeValues };
 
-            <Stack direction="row" spacing={1}>
+  const formRows: KagitRow[] = fields.flatMap((field) => {
+    const id = field.alanKod || field.code;
+    if (!id) return [];
+    const type = (field.tip || field.type || "").toLocaleLowerCase("tr");
+    return [{
+      id,
+      removable: Boolean(field.ozel),
+      cells: {
+        bolum: cell(field.bolum ?? field.section ?? "Genel Değerlendirme", tplField("form", id, "bolum")),
+        kod: cell(field.gorunenKod ?? id, tplField("form", id, "kod")),
+        etiket: cell(field.etiket ?? field.label ?? "", tplField("form", id, "etiket")),
+        deger: cell(valueFor(id, field.defaultValue), id, fieldOptions(field, type), type === "tarih" ? "date" : undefined),
+        zorunlu: cell(field.zorunlu ?? field.required ?? "Opsiyonel", tplField("form", id, "zorunlu"), ["Opsiyonel", "Zorunlu"]),
+        kural: cell(field.kuralEngel ?? "—", tplField("form", id, "kural")),
+      },
+    }];
+  });
+
+  const verificationRows: KagitRow[] = [];
+  const totals = { c1: 0, c2: 0, fark: 0 };
+  for (const row of verification?.satirlar ?? []) {
+    if (!row.refNo) continue;
+    const id = row.refNo;
+    const key = `TBL:${id}:`;
+    const first = valueFor(key + "C1", row.c1Default);
+    const second = valueFor(key + "C2", row.c2Default);
+    const c1 = verificationAmount(first);
+    const c2 = verificationAmount(second);
+    const difference = Number((c1 - c2).toFixed(2));
+    totals.c1 += c1;
+    totals.c2 += c2;
+    totals.fark += difference;
+    const calculated = fifth === "oran"
+      ? (c1 ? numberFormat.format(c2 / c1 * 100) : "")
+      : (first || second ? numberFormat.format(difference) : "");
+    verificationRows.push({
+      id,
+      removable: Boolean(row.ozel),
+      cells: {
+        ref: cell(row.gorunenRef ?? id, tplField("verification", id, "ref")),
+        kalem: cell(valueFor(key + "KALEM", row.kalem), tplField("verification", id, "kalem")),
+        c1: cell(first, key + "C1"),
+        c2: cell(second, key + "C2"),
+        fark: editableFifth
+          ? cell(valueFor(key + "FARK"), key + "FARK", verification?.besinciSutunSecenekleri)
+          : cell(row.sonucOverride || calculated, tplField("verification", id, "sonuc")),
+        not: cell(valueFor(key + "NOT", row.notDefault), key + "NOT"),
+      },
+    });
+  }
+  const totalColumns: readonly ("c1" | "c2" | "fark")[] =
+    verification?.toplamSutunlari ?? (fifth === "fark" ? ["c1", "c2", "fark"] : ["c1", "c2"]);
+  if (verificationRows.length && totalColumns.length) {
+    verificationRows.push({
+      id: "__toplam__",
+      cells: {
+        ref: cell("Toplam"),
+        ...Object.fromEntries(totalColumns.map((key) => [key, cell(numberFormat.format(totals[key]))])),
+      },
+    });
+  }
+
+  const procedureRows: KagitRow[] = [];
+  for (const row of procedures) {
+    if (!row.refNo) continue;
+    const id = row.refNo;
+    procedureRows.push({
+      id,
+      removable: Boolean(row.ozel),
+      cells: {
+        ref: cell(row.gorunenRef ?? id, tplField("procedure", id, "ref")),
+        risk: cell(row.risk ?? "", tplField("procedure", id, "risk"), ["Kritik", "Yüksek", "Orta", "Düşük"]),
+        standart: cell(row.standartRef ?? "", tplField("procedure", id, "standartRef")),
+        beyan: cell(row.yonetimBeyani ?? "", tplField("procedure", id, "beyan")),
+        soru: cell([row.soru, row.kgkAciklama].filter(Boolean).join("\n"), tplField("procedure", id, "soru")),
+        durum: cell(valueFor(`PROC:${id}:DURUM`), `PROC:${id}:DURUM`, PROCEDURE_STATUSES),
+        tespit: cell(valueFor(`PROC:${id}:TESPIT`), `PROC:${id}:TESPIT`),
+      },
+    });
+  }
+
+  return (
+    <Stack spacing={2} sx={{ minWidth: 0 }}>
+      <Card variant="outlined" sx={{ p: 0 }}>
+        <CardContent sx={{ px: 2, py: 1.25, "&:last-child": { pb: 1.25 } }}>
+          <Stack direction={{ xs: "column", md: "row" }} justifyContent="space-between" alignItems={{ md: "center" }} gap={1.5}>
+            <div>
+              <Typography variant="caption" color="text.secondary" display="block">{[item.ref, item.std].filter(Boolean).join(" · ")}</Typography>
+              <Typography variant="subtitle1" fontWeight={600} lineHeight={1.3}>{item.name}</Typography>
+            </div>
+            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" justifyContent={{ md: "flex-end" }} flexShrink={0}>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<HistoryIcon />}
+                onClick={() => setHistoryOpen(true)}
+                disabled={saving}
+              >
+                Sürüm Geçmişi
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="warning"
+                startIcon={<RestartAltIcon />}
+                onClick={() => setResetDialogOpen(true)}
+                disabled={saving}
+              >
+                İlk KGK Şablonuna Sıfırla
+              </Button>
               <Button
                 size="small"
                 variant="outlined"
                 startIcon={<RefreshIcon />}
+                title="Kaydedilmiş şablonu veritabanından yeniden yükler"
                 onClick={() => void loadData()}
                 disabled={saving}
               >
@@ -219,171 +512,115 @@ export const Tds2026StandartEditor: React.FC<{ referansNo: string }> = ({
                 variant="contained"
                 startIcon={<SaveIcon />}
                 onClick={() => void handleSave()}
-                disabled={saving}
+                disabled={saving || !dirty}
               >
-                {saving ? "Kaydediliyor..." : "Standart Şablonu Kaydet"}
+                {saving ? "Kaydediliyor…" : "Kaydet"}
               </Button>
             </Stack>
           </Stack>
-
-          {(item?.kgkRehberi || item?.amaciVeKgkRehberi) && (
-            <Alert severity="info" sx={{ mt: 2 }}>
-              <Typography variant="body2">
-                {item?.kgkRehberi || item?.amaciVeKgkRehberi}
-              </Typography>
-            </Alert>
-          )}
-
-          {error && (
-            <Alert severity="error" sx={{ mt: 2 }} onClose={() => setError(null)}>
-              {error}
-            </Alert>
-          )}
-          {successMsg && (
-            <Alert severity="success" sx={{ mt: 2 }} onClose={() => setSuccessMsg(null)}>
-              {successMsg}
-            </Alert>
-          )}
         </CardContent>
       </Card>
-
-      {normalizedFields.length > 0 && (
-        <Card variant="outlined">
-          <CardContent>
-            <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-              Varsayılan Form Alanı Değerleri ({normalizedFields.length} alan)
-            </Typography>
-            <Divider sx={{ mb: 2 }} />
-            <Stack spacing={2}>
-              {normalizedFields.map((field) => {
-                const value = formValues[field.code] ?? "";
-                const isSelect = field.options.length > 0;
-                const isLong =
-                  field.type.toLowerCase().includes("uzun") ||
-                  field.type.toLowerCase().includes("açıklama");
-                return (
-                  <Box
-                    key={field.code}
-                    sx={{
-                      p: 1.5,
-                      border: "1px solid",
-                      borderColor: "divider",
-                      borderRadius: 1,
-                    }}
-                  >
-                    <Stack direction="row" spacing={1} alignItems="center" mb={1} flexWrap="wrap">
-                      <Chip size="small" label={field.code} variant="outlined" />
-                      {field.section ? (
-                        <Typography variant="caption" color="text.secondary">
-                          {field.section}
-                        </Typography>
-                      ) : null}
-                      {field.required ? (
-                        <Chip size="small" label={field.required} variant="outlined" />
-                      ) : null}
-                    </Stack>
-                    <Typography variant="body2" fontWeight={500} mb={1}>
-                      {field.label}
-                    </Typography>
-                    {isSelect ? (
-                      <FormControl size="small" fullWidth>
-                        <InputLabel>Varsayılan Değer</InputLabel>
-                        <Select
-                          label="Varsayılan Değer"
-                          value={String(value)}
-                          onChange={(e) =>
-                            setFormValues((prev) => ({
-                              ...prev,
-                              [field.code]: e.target.value,
-                            }))
-                          }
-                        >
-                          <MenuItem value="">(Boş)</MenuItem>
-                          {field.options.map((opt) => (
-                            <MenuItem key={opt} value={opt}>
-                              {opt}
-                            </MenuItem>
-                          ))}
-                        </Select>
-                      </FormControl>
-                    ) : (
-                      <TextField
-                        size="small"
-                        fullWidth
-                        multiline={isLong}
-                        minRows={isLong ? 2 : undefined}
-                        label="Varsayılan Değer"
-                        value={String(value)}
-                        onChange={(e) =>
-                          setFormValues((prev) => ({
-                            ...prev,
-                            [field.code]: e.target.value,
-                          }))
-                        }
-                      />
-                    )}
-                    {field.ruleNote ? (
-                      <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
-                        {field.ruleNote}
-                      </Typography>
-                    ) : null}
-                  </Box>
-                );
-              })}
-            </Stack>
-          </CardContent>
-        </Card>
-      )}
-
-      {procedures.length > 0 && (
-        <Card variant="outlined">
-          <CardContent>
-            <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-              Prosedür Maddeleri ({procedures.length} prosedür)
-            </Typography>
-            <TableContainer component={Paper} variant="outlined">
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell sx={{ width: 95 }}>Ref No</TableCell>
-                    <TableCell>Prosedür Sorusu</TableCell>
-                    <TableCell sx={{ width: 120 }}>Standart</TableCell>
-                    <TableCell sx={{ width: 90 }}>Risk</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {procedures.map((proc, idx) => (
-                    <TableRow key={proc.refNo || idx}>
-                      <TableCell>{proc.refNo || "—"}</TableCell>
-                      <TableCell>{proc.soru || proc.kgkAciklama || "—"}</TableCell>
-                      <TableCell>{proc.standartRef || "—"}</TableCell>
-                      <TableCell>{proc.risk || "—"}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          </CardContent>
-        </Card>
-      )}
-
-      <Card variant="outlined">
-        <CardContent>
-          <Typography variant="subtitle1" fontWeight={600} gutterBottom>
-            Varsayılan Sonuç / Denetçi Notu Şablonu
-          </Typography>
-          <TextField
-            fullWidth
-            multiline
-            minRows={4}
-            label="Standart Sonuç / Denetçi Notu"
-            value={denetciNotu}
-            onChange={(e) => setDenetciNotu(e.target.value)}
+      {error && <Alert severity="error">{error}</Alert>}
+      {successMsg && <Alert severity="success">{successMsg}</Alert>}
+      <Stack spacing={2} sx={{ minWidth: 0 }}>
+        {verification && (
+          <StandartKagitGrid
+            {...gridProps}
+            title={verification.baslik || "Doğrulama Tablosu"}
+            rows={verificationRows}
+            columns={[
+              { key: "ref", label: columns[0] || "Ref No", width: 105 },
+              { key: "kalem", label: columns[1] || "Kalem", width: 250 },
+              { key: "c1", label: columns[2] || "Birinci Değer", width: 150 },
+              { key: "c2", label: columns[3] || "İkinci Değer", width: 150 },
+              { key: "fark", label: columns[4] || "Fark", width: 165 },
+              { key: "not", label: columns[5] || "Not", width: 280 },
+            ]}
+            onAdd={() => addCustomRow("verification")}
+            onRemove={(id) => removeCustomRow("verification", id)}
           />
-        </CardContent>
-      </Card>
+        )}
+        {formRows.length > 0 && (
+          <StandartKagitGrid
+            {...gridProps}
+            title="Çalışma Kağıdı Form Tablosu"
+            rows={formRows}
+            columns={[
+              { key: "bolum", label: "Bölüm", width: 175 },
+              { key: "kod", label: "Alan Kodu", width: 120 },
+              { key: "etiket", label: "Alan / Kontrol Kalemi", width: 310 },
+              { key: "deger", label: "Değer / Yanıt", width: 350 },
+              { key: "zorunlu", label: "Zorunluluk", width: 95 },
+              { key: "kural", label: "Kural / Kontrol Notu", width: 220 },
+            ]}
+            onAdd={() => addCustomRow("form")}
+            onRemove={(id) => removeCustomRow("form", id)}
+          />
+        )}
+        {procedureRows.length > 0 && (
+          <StandartKagitGrid
+            {...gridProps}
+            title={`Detaylı Denetim Prosedürleri, Kontrol Soruları ve KGK Standart Açıklamaları (${procedureRows.length})`}
+            label="Denetim Prosedürleri"
+            rows={procedureRows}
+            columns={[
+              { key: "ref", label: "Ref No", width: 105 },
+              { key: "risk", label: "Risk", width: 90 },
+              { key: "standart", label: "Standart Ref", width: 120 },
+              { key: "beyan", label: "Yönetim Beyanı", width: 150 },
+              { key: "soru", label: "Denetim Prosedürü / KGK Standart Açıklaması ve Beklenen Kanıt", width: 420 },
+              { key: "durum", label: "Durum", width: 145 },
+              { key: "tespit", label: "Tespit, Referans Belge ve Denetçi Açıklaması", width: 340 },
+            ]}
+            onAdd={() => addCustomRow("procedure")}
+            onRemove={(id) => removeCustomRow("procedure", id)}
+          />
+        )}
+
+      </Stack>
+
+      <KaydedilmemisDegisiklikGuard dirty={dirty} saving={saving} onSave={handleSave} />
+      <Tds2026SurumGecmisDialog
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        referansNo={item.ref}
+        aktifSurum={activeSurum}
+        aktifSablonJson={activeSnapshot.sablonJson}
+        aktifFormDataJson={activeSnapshot.formDataJson}
+        dirty={dirty}
+        token={token}
+        onRestored={(restored, hedefSurum) => {
+          applyForm(restored, item);
+          setDirty(false);
+          setSuccessMsg(`v${hedefSurum} içeriği v${restored.surum ?? activeSurum + 1} olarak geri yüklendi.`);
+          setHistoryOpen(false);
+        }}
+      />
+      <Dialog
+        open={resetDialogOpen}
+        onClose={() => !saving && setResetDialogOpen(false)}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="kgk-sifirla-title"
+        aria-describedby="kgk-sifirla-desc"
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle id="kgk-sifirla-title">İlk KGK Şablonuna Sıfırla</DialogTitle>
+        <DialogContent>
+          <DialogContentText id="kgk-sifirla-desc">
+            Bu çalışma kağıdının tüm soruları ve varsayılan yanıtları ilk KGK
+            şablonuna geri döndürülecek. Daha önce şirketler için kaydedilmiş çalışma kağıtları
+            bu işlemden etkilenmez.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setResetDialogOpen(false)} disabled={saving}>Vazgeç</Button>
+          <Button color="warning" variant="contained" onClick={() => void handleConfirmReset()} disabled={saving}>
+            Sıfırla
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
-};
-
-export default Tds2026StandartEditor;
+}

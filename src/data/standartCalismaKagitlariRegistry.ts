@@ -12,6 +12,7 @@ export interface StandartFieldDef {
   label: string;
   type: StandartFieldType;
   required?: boolean;
+  requiredOnUpdate?: boolean;
   options?: string[];
   defaultValue?: string | number | boolean | null;
   includeInUpdate?: boolean;
@@ -34,6 +35,7 @@ export interface StandartControllerSchema {
   groupHeaderFields?: StandartFieldDef[];
   fields: StandartFieldDef[];
   defaultsOnCreate?: Record<string, unknown>;
+  preserveOnUpdate?: string[];
   /** Hile gibi alt-URL filtrelemesi yapan uçlarda satırları ayırmak için kullanılır. */
   filterBy?: {
     field: string;
@@ -237,11 +239,12 @@ export const STANDART_CONTROLLER_SCHEMAS: Record<string, StandartControllerSchem
   DenetimProgrami: {
     controller: "DenetimProgrami",
     title: "Denetim Programı",
-    defaultsOnCreate: { gorevliId: 0, calismaTakvimi: new Date().toISOString().slice(0, 10) },
+    defaultsOnCreate: { gorevliId: 0 },
+    preserveOnUpdate: ["gorevliId"],
     fields: [
-      { key: "denetimProgram", label: "Denetim Programı Adımı", type: "multiline", required: true },
+      { key: "denetimProgram", label: "Denetim Programı", type: "multiline", required: true },
       { key: "calismaSuresi", label: "Çalışma Süresi", type: "text", defaultValue: "0" },
-      { key: "calismaTakvimi", label: "Standart Tarih", type: "date" },
+      { key: "calismaTakvimi", label: "Çalışma Takvimi", type: "date", required: true },
       { key: "ilgiliFormKodlari", label: "İlgili Form Kodları", type: "text", defaultValue: "" },
     ],
   },
@@ -448,7 +451,7 @@ export const STANDART_CONTROLLER_SCHEMAS: Record<string, StandartControllerSchem
     controller: "HileUsulsuzlukToplantiBilgileri",
     title: "Hile ve Usulsüzlük Toplantı Bilgileri",
     fields: [
-      { key: "toplantiTarihi", label: "Toplantı Tarihi", type: "date" },
+      { key: "toplantiTarihi", label: "Toplantı Tarihi", type: "date", requiredOnUpdate: true },
       { key: "toplantiSaati", label: "Toplantı Saati", type: "text" },
       { key: "toplantiYeri", label: "Toplantı Yeri", type: "text" },
       { key: "toplantiAmaci", label: "Toplantı Amacı", type: "multiline", required: true },
@@ -648,10 +651,11 @@ export const STANDART_CONTROLLER_SCHEMAS: Record<string, StandartControllerSchem
   ),
   GenelKurulToplantiBilgileri: {
     controller: "GenelKurulToplantiBilgileri",
+    preserveOnUpdate: ["gorevlendirilenSorumluDenetciId"],
     title: "Genel Kurul Toplantı Bilgileri",
     defaultsOnCreate: { gorevlendirilenSorumluDenetciId: 0 },
     fields: [
-      { key: "toplantiTarihi", label: "Toplantı Tarihi", type: "date" },
+      { key: "toplantiTarihi", label: "Toplantı Tarihi", type: "date", requiredOnUpdate: true },
       { key: "toplantiSaati", label: "Toplantı Saati", type: "text" },
       { key: "toplantiYeri", label: "Toplantı Yeri", type: "text" },
       { key: "toplantiAmaci", label: "Toplantı Amacı", type: "multiline", required: true },
@@ -773,6 +777,7 @@ const COMPANY_OR_CALC_REASON_MAP: Record<string, string> = {
   OnemlilikVeOrneklem: "Mizan verisinden hesaplanır",
   OnemlilikSeviyesiKayitlari: "Mizan verisinden hesaplanır",
   FisIslemSayilari: "Yevmiye/e-defter verisinden hesaplanır",
+  FisBuyukluguAnalizi: "Yevmiye/e-defter verisinden hesaplanır",
   Orneklem: "Yevmiye verisinden hesaplanır",
   DonusumMizan: "Dönüşüm mizanından hesaplanır",
   OzetDonusumMizan: "Dönüşüm mizanından hesaplanır",

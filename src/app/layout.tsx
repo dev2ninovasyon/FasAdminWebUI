@@ -20,36 +20,63 @@ import { SnackbarProvider } from "notistack";
 import RTL from "./components/Layout/Shared/Customizer/RTL";
 import useAutoLogout from "@/utils/useAutoLogOut";
 import { LoadingProvider } from "@/contexts/LoadingContext";
-import { PageTitleProvider } from "@/contexts/PageTitleContext";
+import { PageTitleProvider, usePageTitleContext } from "@/contexts/PageTitleContext";
 import "@/utils/utf8Support"; // Initialize UTF-8 support
 import AuthSessionBootstrap from "@/app/components/AuthSessionBootstrap";
 import SistemGuncellemeUyarisi from "@/app/components/SistemGuncelleme/SistemGuncellemeUyarisi";
 import { usePathname } from "next/navigation";
 
+const ROUTE_TITLE_MAP: Record<string, string> = {
+  BagimsizDenetimMetodolojisi: "Bağımsız Denetim Metodolojisi",
+  StandartCalismaKagitlari: "Standart Çalışma Kağıtları",
+  Duzenle: "Standart Çalışma Kağıdı Düzenle",
+  DenetimDosyaBelgeleri: "Denetim Dosya Belgeleri",
+  DenetciFirmaIslemleri: "Denetçi Firma İşlemleri",
+  KullaniciIslemleri: "Kullanıcı İşlemleri",
+  MenuIslemleri: "Menü İşlemleri",
+  SistemLoglari: "Sistem Logları",
+  AuditLoglari: "Sistem İşlem Logları",
+  FinansalTabloYonetimi: "Finansal Tablo Yönetimi",
+  GenelHesapPlani: "Genel Hesap Planı",
+  HesapKodlari: "Hesap Kodları",
+  DovizKurlari: "Döviz Kurları",
+  Gorusler: "Görüşler",
+  Surdurulebilirlik: "Sürdürülebilirlik",
+  TemaAyarlari: "Tema Ayarları",
+  HesapAyarlari: "Hesap Ayarları",
+  EnflasyonLoglari: "Enflasyon Logları",
+  DenetimKanitlari: "Denetim Kanıtları",
+  PlanVeProgram: "Plan ve Program",
+  YmmAiAsistan: "YMM Yerel AI Asistan",
+  EmailSablonlari: "Email Şablonları",
+};
+
 const TitleUpdater = () => {
   const pathname = usePathname();
+  const { pageTitle, unreadNotifications } = usePageTitleContext();
 
   useEffect(() => {
-    // Convert path to readable title
-    // Example: /MenuIslemleri → Menü İşlemleri
-    // Example: /DenetciFirmaIslemleri → Denetçi Firma İşlemleri
-    const pathSegments = pathname
-      .split("/")
-      .filter(Boolean)
-      .pop() || "Anasayfa";
+    let titleText = pageTitle.trim();
+    if (!titleText) {
+      const pathSegments = pathname
+        .split("/")
+        .filter(Boolean)
+        .pop() || "Anasayfa";
+      const cleanPath = pathSegments.replace(/\(.*?\)/g, "");
+      titleText =
+        ROUTE_TITLE_MAP[cleanPath] ||
+        cleanPath
+          .replace(/([A-Z])/g, " $1")
+          .trim()
+          .replace(/^./, (str) => str.toUpperCase());
+    }
 
-    // Remove group routes (text in parentheses)
-    let cleanPath = pathSegments.replace(/\(.*?\)/g, "");
-
-    // Add space before uppercase letters (camelCase to spaced)
-    const titleText = cleanPath
-      .replace(/([A-Z])/g, " $1")
-      .trim()
-      .replace(/^./, (str) => str.toUpperCase());
-
-    // Set document title
-    document.title = titleText ? `${titleText} - FAS Denetim` : "FAS Denetim";
-  }, [pathname]);
+    let nextTitle = titleText ? `${titleText} - FAS Denetim` : "FAS Denetim";
+    if (unreadNotifications > 0) {
+      nextTitle = `(${unreadNotifications}) 🔔 ${nextTitle}`;
+    }
+    document.title = nextTitle;
+  }, [pathname, pageTitle, unreadNotifications]);
 
   return null;
 };
@@ -62,7 +89,6 @@ const MyApp = ({ children }: { children: React.ReactNode }) => {
 
   return (
     <>
-      <TitleUpdater />
       <NextAppDirEmotionCacheProvider options={{ key: "modernize" }}>
         <ThemeProvider theme={theme}>
           <RTL direction={customizer.activeDir}>
@@ -76,6 +102,7 @@ const MyApp = ({ children }: { children: React.ReactNode }) => {
             >
               <LoadingProvider>
                 <PageTitleProvider>
+                  <TitleUpdater />
                   <AuthSessionBootstrap />
                   {children}
                 </PageTitleProvider>

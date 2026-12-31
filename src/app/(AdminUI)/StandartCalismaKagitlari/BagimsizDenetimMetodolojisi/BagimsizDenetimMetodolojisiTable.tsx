@@ -1,594 +1,254 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
-  FormControl,
-  FormControlLabel,
-  IconButton,
-  InputLabel,
-  MenuItem,
-  Paper,
-  Select,
-  Stack,
-  Switch,
-  Tab,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Tabs,
-  TextField,
-  Typography,
+  Alert, Box, Button, Card, CardContent, CircularProgress, FormControlLabel,
+  IconButton, Paper, Stack, Switch, Table, TableBody, TableCell, TableContainer,
+  TableHead, TableRow, TextField, Typography,
 } from "@mui/material";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import { useSelector } from "@/store/hooks";
-import { AppState } from "@/store/store";
 import { getDenetimDosya } from "@/api/DenetimDosya";
 import {
-  getTds2026Katalog,
-  getTds2026StandartListe,
-  Tds2026KatalogItem,
-  Tds2026StandartListeItem,
+  getTds2026Katalog, type Tds2026KatalogItem,
 } from "@/api/StandartCalismaKagitlari/StandartCalismaKagitlariApi";
-import {
-  resolveStandartTargets,
-} from "@/data/standartCalismaKagitlariRegistry";
-import {
-  type DenetimDosyaNode,
-  type FlattenedMethodologyRow,
-  flattenMethodologyTree,
-  normalizeTr,
-} from "@/data/standartMetodolojiHelpers";
+import { resolveStandartTargets } from "@/data/standartCalismaKagitlariRegistry";
+import { normalizeTr, type DenetimDosyaNode } from "@/data/standartMetodolojiHelpers";
 
-export type { DenetimDosyaNode, FlattenedMethodologyRow };
-export { flattenMethodologyTree };
+type DenetimTuru = "Tfrs" | "Bobi";
 
-const buildEditHref = (row: FlattenedMethodologyRow, denetimTuru: string): string => {
-  const qs = new URLSearchParams();
-  if (row.code) qs.set("kod", row.code);
-  if (row.url) qs.set("url", row.url);
-  if (row.name) qs.set("baslik", row.name);
-  if (row.parentName) qs.set("parentName", row.parentName);
-  if (denetimTuru) qs.set("denetimTuru", denetimTuru);
-  return `/StandartCalismaKagitlari/Duzenle?${qs.toString()}`;
-};
+interface MethodologyNode {
+  id: string;
+  name: string;
+  code?: string;
+  reference?: string;
+  standard?: string;
+  href?: string;
+  children?: MethodologyNode[];
+}
 
-const BagimsizDenetimMetodolojisiTable: React.FC = () => {
-  const user = useSelector((state: AppState) => state.userReducer);
-  const token = user?.token || "";
+const editor = (params: Record<string, string>) =>
+  `/StandartCalismaKagitlari/Duzenle?${new URLSearchParams(params)}`;
 
-  const [activeTab, setActiveTab] = useState<number>(0);
+function routeKey(url?: string | null) {
+  const clean = (url ?? "").split(/[?#]/)[0].replace(/\/+$/, "").trim().toLowerCase();
+  if (!clean) return "";
+  return clean.startsWith("/") ? clean : `/${clean}`;
+}
 
-  // Klasik Denetim Metodolojisi (tüm modüller)
-  const [denetimTuru, setDenetimTuru] = useState<"Tfrs" | "Bobi">("Tfrs");
-  const [treeNodes, setTreeNodes] = useState<DenetimDosyaNode[]>([]);
-  const [classicLoading, setClassicLoading] = useState(false);
-  const [classicError, setClassicError] = useState<string | null>(null);
-  const [classicSearch, setClassicSearch] = useState("");
-  const [selectedModule, setSelectedModule] = useState("ALL");
-  const [onlyEditable, setOnlyEditable] = useState(false);
-  const [collapsedIds, setCollapsedIds] = useState<Set<number>>(new Set());
+function buildMethodology(
+  catalog: Tds2026KatalogItem[],
+  tree: DenetimDosyaNode[],
+  type: DenetimTuru
+): MethodologyNode[] {
+  const legacyByPath = new Map<string, MethodologyNode[]>();
+  const classicNodes = (nodes: DenetimDosyaNode[], parentName = ""): MethodologyNode[] =>
+    nodes.map((node) => {
+      const target = resolveStandartTargets(node.code, node.url, node.name, { parentName, denetimTuru: type });
+      const entry: MethodologyNode = {
+        id: `classic-${node.id}`,
+        name: node.name, code: node.code ?? undefined, reference: node.reference ?? undefined,
+        standard: node.bds ?? undefined,
+        href: target.editable ? editor({
+          kod: node.code || "", url: node.url || "", baslik: node.name, parentName, denetimTuru: type,
+        }) : undefined,
+        children: classicNodes(node.children ?? [], node.name),
+      };
+      const path = routeKey(node.url);
+      if (path && !entry.children?.length) {
+        legacyByPath.set(path, [...(legacyByPath.get(path) ?? []), entry]);
+      }
+      return entry;
+    });
 
-  // TDS 2026 Kataloğu
-  const [tdsItems, setTdsItems] = useState<Tds2026KatalogItem[]>([]);
-  const [tdsCustomized, setTdsCustomized] = useState<Record<string, Tds2026StandartListeItem>>({});
-  const [tdsLoading, setTdsLoading] = useState(false);
-  const [tdsError, setTdsError] = useState<string | null>(null);
-  const [tdsSearch, setTdsSearch] = useState("");
-  const [tdsModuleFilter, setTdsModuleFilter] = useState("ALL");
-  const [onlyCustomizedTds, setOnlyCustomizedTds] = useState(false);
+  const classic = classicNodes(tree);
+  const assigned = new Set<string>();
+  const modules = new Map<string, MethodologyNode>();
+  const groups = new Map<string, MethodologyNode>();
+  for (const paper of catalog) {
+    const moduleCode = paper.moduleCode || paper.ref.slice(0, 2);
+    const phaseTitle = paper.menu || "TDS 2026 Çalışma Kağıtları";
+    const moduleId = `phase-${moduleCode}`;
+    let phase = modules.get(moduleId);
+    if (!phase) {
+      phase = { id: moduleId, name: phaseTitle, code: moduleCode, children: [] };
+      modules.set(moduleId, phase);
+    }
+    const groupId = `${moduleId}-${paper.altMenuCode ?? paper.altMenu ?? ""}`;
+    let group = groups.get(groupId);
+    if (!group) {
+      group = { id: groupId, name: paper.altMenu || phaseTitle, code: paper.altMenuCode, children: [] };
+      groups.set(groupId, group);
+      phase.children?.push(group);
+    }
+    const related = [paper.existingHref, paper.relatedHref, ...(paper.legacyRoutes ?? []).map((route) => route.href)];
+    const children: MethodologyNode[] = [];
+    for (const path of new Set(related.map(routeKey).filter(Boolean))) {
+      for (const row of legacyByPath.get(path) ?? []) {
+        if (assigned.has(row.id)) continue;
+        assigned.add(row.id);
+        children.push(row);
+      }
+    }
+    group.children?.push({
+      id: `tds-${paper.ref}`, name: paper.name, code: paper.ref, standard: paper.std,
+      href: editor({ tdsRef: paper.ref, baslik: paper.name, denetimTuru: type }),
+      children,
+    });
+  }
+  const remaining = (nodes: MethodologyNode[]): MethodologyNode[] =>
+    nodes.flatMap((node) => {
+      const children = remaining(node.children ?? []);
+      return assigned.has(node.id) || (node.children?.length && !children.length && !node.href)
+        ? [] : [{ ...node, children }];
+    });
+  return [...modules.values(), ...remaining(classic)];
+}
 
-  const loadClassicTree = useCallback(async () => {
+function collectExpandableIds(nodes: MethodologyNode[]): string[] {
+  return nodes.flatMap((node) =>
+    node.children?.length ? [node.id, ...collectExpandableIds(node.children)] : []
+  );
+}
+
+function filterTree(nodes: MethodologyNode[], query: string, editableOnly: boolean): MethodologyNode[] {
+  return nodes.flatMap((node) => {
+    const matches = !query || [node.name, node.code, node.reference, node.standard].some((value) =>
+      normalizeTr(value).includes(query)
+    );
+    const children = filterTree(node.children ?? [], matches ? "" : query, editableOnly);
+    return children.length || (matches && (!editableOnly || node.href)) ? [{ ...node, children }] : [];
+  });
+}
+
+export default function BagimsizDenetimMetodolojisiTable() {
+  const token = useSelector((state) => state.userReducer.token);
+  const params = useSearchParams();
+  const [type, setType] = useState<DenetimTuru>(params.get("denetimTuru") === "Bobi" ? "Bobi" : "Tfrs");
+  const [classic, setClassic] = useState<DenetimDosyaNode[]>([]);
+  const [catalog, setCatalog] = useState<Tds2026KatalogItem[]>([]);
+  const [classicError, setClassicError] = useState("");
+  const [catalogError, setCatalogError] = useState("");
+  const [classicLoading, setClassicLoading] = useState(true);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [reload, setReload] = useState(0);
+  const [search, setSearch] = useState("");
+  const [editableOnly, setEditableOnly] = useState(true);
+  const [collapsed, setCollapsed] = useState(() => new Set<string>());
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
     setClassicLoading(true);
-    setClassicError(null);
-    try {
-      const data = await getDenetimDosya(denetimTuru, token);
-      setTreeNodes(Array.isArray(data) ? data : []);
-      setSelectedModule("ALL");
-      setCollapsedIds(new Set());
-    } catch (err: any) {
-      setClassicError(err?.message || "Denetim metodolojisi ağacı alınamadı.");
-    } finally {
-      setClassicLoading(false);
-    }
-  }, [denetimTuru, token]);
-
-  const loadTdsCatalog = useCallback(async () => {
-    setTdsLoading(true);
-    setTdsError(null);
-    try {
-      const [katalog, stdList] = await Promise.all([
-        getTds2026Katalog(token),
-        getTds2026StandartListe(token),
-      ]);
-      setTdsItems(katalog);
-      const map: Record<string, Tds2026StandartListeItem> = {};
-      for (const s of stdList) {
-        map[s.referansNo.toLowerCase()] = s;
-      }
-      setTdsCustomized(map);
-    } catch (err: any) {
-      setTdsError(err?.message || "TDS 2026 kataloğu alınamadı.");
-    } finally {
-      setTdsLoading(false);
-    }
-  }, [token]);
+    setClassic([]);
+    setClassicError("");
+    getDenetimDosya(type, token).then((data) => {
+      if (!Array.isArray(data)) throw new Error("Denetim metodolojisi ağacı alınamadı.");
+      if (active) setClassic(data);
+    }).catch((error: unknown) => {
+      if (active) setClassicError(error instanceof Error ? error.message : "Denetim metodolojisi ağacı alınamadı.");
+    }).finally(() => { if (active) setClassicLoading(false); });
+    return () => { active = false; };
+  }, [token, type, reload]);
 
   useEffect(() => {
     if (!token) return;
-    void loadClassicTree();
-  }, [loadClassicTree, token]);
+    let active = true;
+    setCatalogLoading(true);
+    setCatalogError("");
+    getTds2026Katalog(token).then((papers) => {
+      if (active) setCatalog(papers);
+    }).catch((error: unknown) => {
+      if (active) setCatalogError(error instanceof Error ? error.message : "TDS 2026 standartları alınamadı.");
+    }).finally(() => { if (active) setCatalogLoading(false); });
+    return () => { active = false; };
+  }, [token, reload]);
 
-  useEffect(() => {
-    if (!token) return;
-    void loadTdsCatalog();
-  }, [loadTdsCatalog, token]);
+  const query = normalizeTr(search);
+  const rows = useMemo(() => filterTree(
+    buildMethodology(catalog, classic, type),
+    query, editableOnly
+  ), [catalog, classic, type, query, editableOnly]);
 
-  const toggleCollapse = (id: number) => {
-    setCollapsedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  };
-
-  const moduleOptions = useMemo(
-    () => treeNodes.map((n) => n.name).filter(Boolean),
-    [treeNodes]
-  );
-
-  const visibleClassicRows = useMemo(
-    () =>
-      flattenMethodologyTree(
-        treeNodes,
-        denetimTuru,
-        collapsedIds,
-        classicSearch,
-        selectedModule,
-        onlyEditable
-      ),
-    [classicSearch, collapsedIds, denetimTuru, onlyEditable, selectedModule, treeNodes]
-  );
-
-  const editableCount = useMemo(
-    () => visibleClassicRows.filter((r) => r.resolution.editable).length,
-    [visibleClassicRows]
-  );
-
-  const tdsModules = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const item of tdsItems) {
-      if (item.moduleCode) {
-        map.set(item.moduleCode, `${item.moduleCode} — ${item.menu || ""}`);
-      }
-    }
-    return Array.from(map.entries()).map(([code, label]) => ({ code, label }));
-  }, [tdsItems]);
-
-  const visibleTdsItems = useMemo(() => {
-    const q = normalizeTr(tdsSearch);
-    return tdsItems.filter((item) => {
-      if (tdsModuleFilter !== "ALL" && item.moduleCode !== tdsModuleFilter) {
-        return false;
-      }
-      const isCustom = Boolean(tdsCustomized[item.ref.toLowerCase()]?.hasContent);
-      if (onlyCustomizedTds && !isCustom) return false;
-      if (!q) return true;
-      return (
-        normalizeTr(item.ref).includes(q) ||
-        normalizeTr(item.name).includes(q) ||
-        normalizeTr(item.menu).includes(q) ||
-        normalizeTr(item.altMenu).includes(q) ||
-        normalizeTr(item.std).includes(q)
-      );
-    });
-  }, [onlyCustomizedTds, tdsCustomized, tdsItems, tdsModuleFilter, tdsSearch]);
+  const renderRows = (nodes: MethodologyNode[], level = 0) => nodes.map((row) => {
+    const expandable = Boolean(row.children?.length);
+    const isOpen = Boolean(query) || !collapsed.has(row.id);
+    return (
+      <Fragment key={row.id}>
+        <TableRow hover sx={level === 0 ? { bgcolor: "action.hover" } : undefined}>
+          <TableCell>
+            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ pl: level * 2, minWidth: 220 }}>
+              {expandable ? (
+                <IconButton size="small" aria-expanded={isOpen} aria-label={`${row.name} ${isOpen ? "daralt" : "genişlet"}`} onClick={() => {
+                  setCollapsed((current) => {
+                    const next = new Set(current);
+                    if (next.has(row.id)) next.delete(row.id); else next.add(row.id);
+                    return next;
+                  });
+                }}>
+                  {isOpen ? <ExpandMoreIcon fontSize="small" /> : <ChevronRightIcon fontSize="small" />}
+                </IconButton>
+              ) : <Box sx={{ width: 28, flexShrink: 0 }} />}
+              <Typography variant="body2" fontWeight={expandable ? 600 : 400}>{row.name}</Typography>
+            </Stack>
+          </TableCell>
+          <TableCell>{row.code || row.reference}</TableCell>
+          <TableCell>{row.standard}</TableCell>
+          <TableCell align="right">
+            {row.href && (
+              <Button component={Link} href={row.href} prefetch={false} variant="outlined" size="small" startIcon={<EditOutlinedIcon />}>
+                Düzenle
+              </Button>
+            )}
+          </TableCell>
+        </TableRow>
+        {expandable && isOpen && renderRows(row.children ?? [], level + 1)}
+      </Fragment>
+    );
+  });
 
   return (
     <Card variant="outlined">
       <CardContent>
-        <Stack
-          direction={{ xs: "column", md: "row" }}
-          justifyContent="space-between"
-          alignItems={{ xs: "flex-start", md: "center" }}
-          spacing={1.5}
-          mb={2}
-        >
-          <Box>
-            <Typography variant="h5">
-              Standart Çalışma Kağıtları Yönetimi
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Tüm modüllerdeki düzenlenebilir standart çalışma kağıtlarını şirket ve yıl kapsamı
-              olmadan merkezi olarak düzenleyebilirsiniz.
-            </Typography>
-          </Box>
-          <Chip
-            size="small"
-            color="primary"
-            variant="outlined"
-            label="Standart Kapsam (DenetciId / DenetlenenId / Yıl = null)"
-          />
+        <Stack spacing={2}>
+          <Stack direction={{ xs: "column", md: "row" }} spacing={1} alignItems={{ md: "center" }}>
+            <TextField size="small" label="Çalışma kağıdı, kod veya BDS ara" value={search} onChange={(event) => setSearch(event.target.value)} />
+            {(["Tfrs", "Bobi"] as const).map((value) => (
+              <Button key={value} size="small" variant={type === value ? "contained" : "outlined"} onClick={() => setType(value)}>
+                {value === "Tfrs" ? "TFRS" : "BOBİ"}
+              </Button>
+            ))}
+            <FormControlLabel label="Yalnız Düzenlenebilir Standartlar" control={<Switch checked={editableOnly} onChange={(event) => setEditableOnly(event.target.checked)} />} />
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setCollapsed(new Set())} disabled={classicLoading || catalogLoading || rows.length === 0}>Tümünü Aç</Button>
+            <Button size="small" variant="outlined" color="inherit" onClick={() => setCollapsed(new Set(collectExpandableIds(rows)))} disabled={classicLoading || catalogLoading || rows.length === 0}>Tümünü Daralt</Button>
+            <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={() => setReload((n) => n + 1)} disabled={classicLoading || catalogLoading}>Yenile</Button>
+          </Stack>
+          {classicError && <Alert severity="error">{classicError}</Alert>}
+          {catalogError && <Alert severity="error">{catalogError}</Alert>}
+          {classicLoading || catalogLoading ? (
+            <Stack alignItems="center" py={3}><CircularProgress size={24} aria-label="Metodoloji yükleniyor" /></Stack>
+          ) : rows.length === 0 ? <Alert severity="info">Aramaya uygun çalışma kağıdı bulunamadı.</Alert> : (
+            <TableContainer component={Paper} variant="outlined" tabIndex={0} role="region" aria-label="Bağımsız Denetim Metodolojisi">
+              <Table size="small" sx={{ minWidth: 850 }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Çalışma Kağıdı / Bölüm</TableCell>
+                    <TableCell sx={{ width: 150 }}>Kod / Referans</TableCell>
+                    <TableCell sx={{ width: 160 }}>BDS / Standart</TableCell>
+                    <TableCell align="right" sx={{ width: 175 }}>İşlem</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>{renderRows(rows)}</TableBody>
+              </Table>
+            </TableContainer>
+          )}
         </Stack>
-
-        <Tabs
-          value={activeTab}
-          onChange={(_, v) => setActiveTab(v)}
-          sx={{ borderBottom: 1, borderColor: "divider", mb: 2 }}
-        >
-          <Tab label="Klasik Denetim Metodolojisi (Tüm Modüller + KYS)" />
-          <Tab label={`TDS 2026 Standartları (${tdsItems.length || 103} Kağıt)`} />
-        </Tabs>
-
-        {activeTab === 0 && (
-          <Stack spacing={2}>
-            <Stack
-              direction={{ xs: "column", lg: "row" }}
-              spacing={1.5}
-              alignItems={{ xs: "stretch", lg: "center" }}
-              justifyContent="space-between"
-            >
-              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                <Button
-                  size="small"
-                  variant={denetimTuru === "Tfrs" ? "contained" : "outlined"}
-                  onClick={() => setDenetimTuru("Tfrs")}
-                >
-                  TFRS
-                </Button>
-                <Button
-                  size="small"
-                  variant={denetimTuru === "Bobi" ? "contained" : "outlined"}
-                  onClick={() => setDenetimTuru("Bobi")}
-                >
-                  BOBİ
-                </Button>
-                <FormControl size="small" sx={{ minWidth: 230 }}>
-                  <InputLabel>Modül Filtresi</InputLabel>
-                  <Select
-                    label="Modül Filtresi"
-                    value={selectedModule}
-                    onChange={(e) => setSelectedModule(e.target.value)}
-                  >
-                    <MenuItem value="ALL">Tüm Modüller ({treeNodes.length})</MenuItem>
-                    {moduleOptions.map((mod) => (
-                      <MenuItem key={mod} value={mod}>
-                        {mod}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </Stack>
-
-              <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
-                <TextField
-                  size="small"
-                  placeholder="Kağıt adı, form kodu veya BDS ara..."
-                  value={classicSearch}
-                  onChange={(e) => setClassicSearch(e.target.value)}
-                  sx={{ minWidth: 250 }}
-                />
-                <FormControlLabel
-                  control={
-                    <Switch
-                      size="small"
-                      checked={onlyEditable}
-                      onChange={(e) => setOnlyEditable(e.target.checked)}
-                    />
-                  }
-                  label="Yalnız Düzenlenebilir Standartlar"
-                />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<RefreshIcon />}
-                  onClick={() => void loadClassicTree()}
-                  disabled={classicLoading}
-                >
-                  Yenile
-                </Button>
-              </Stack>
-            </Stack>
-
-            <Typography variant="caption" color="text.secondary">
-              Görüntülenen satır: {visibleClassicRows.length} • Standart düzenlenebilir:{" "}
-              {editableCount}
-            </Typography>
-
-            {classicError && <Alert severity="error">{classicError}</Alert>}
-
-            {classicLoading ? (
-              <Stack direction="row" spacing={1.5} py={4} justifyContent="center" alignItems="center">
-                <CircularProgress size={22} />
-                <Typography variant="body2" color="text.secondary">
-                  Metodoloji ağacı yükleniyor...
-                </Typography>
-              </Stack>
-            ) : (
-              <TableContainer component={Paper} variant="outlined">
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Çalışma Kağıdı / Klasör</TableCell>
-                      <TableCell sx={{ width: 140 }}>BDS / Standart</TableCell>
-                      <TableCell sx={{ width: 220 }}>Form Kodu</TableCell>
-                      <TableCell sx={{ width: 240 }}>Standart Durumu</TableCell>
-                      <TableCell align="right" sx={{ width: 170 }}>
-                        İşlem
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {visibleClassicRows.map((row) => (
-                      <TableRow
-                        key={`${row.id}-${row.parentName}`}
-                        hover
-                        sx={{
-                          bgcolor:
-                            row.level === 0
-                              ? "action.hover"
-                              : undefined,
-                        }}
-                      >
-                        <TableCell>
-                          <Stack
-                            direction="row"
-                            spacing={0.5}
-                            alignItems="center"
-                            sx={{ pl: row.level * 2.5 }}
-                          >
-                            {row.hasChildren ? (
-                              <IconButton
-                                size="small"
-                                onClick={() => toggleCollapse(row.id)}
-                                aria-label={
-                                  collapsedIds.has(row.id) ? "Genişlet" : "Daralt"
-                                }
-                              >
-                                {collapsedIds.has(row.id) ? (
-                                  <ChevronRightIcon fontSize="small" />
-                                ) : (
-                                  <ExpandMoreIcon fontSize="small" />
-                                )}
-                              </IconButton>
-                            ) : (
-                              <Box sx={{ width: 28 }} />
-                            )}
-                            <Box>
-                              <Typography
-                                variant="body2"
-                                fontWeight={row.level === 0 || row.hasChildren ? 600 : 400}
-                              >
-                                {row.name}
-                              </Typography>
-                              {row.reference ? (
-                                <Typography variant="caption" color="text.secondary">
-                                  Ref: {row.reference}
-                                </Typography>
-                              ) : null}
-                            </Box>
-                          </Stack>
-                        </TableCell>
-                        <TableCell>
-                          <Typography variant="caption">{row.bds || "—"}</Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Typography variant="caption" sx={{ wordBreak: "break-word" }}>
-                            {row.code || "—"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          {row.resolution.editable ? (
-                            <Stack direction="row" spacing={0.5} flexWrap="wrap">
-                              <Chip
-                                size="small"
-                                color="primary"
-                                variant="outlined"
-                                label="Standart Düzenlenebilir"
-                              />
-                              {row.resolution.targets.length > 1 && (
-                                <Chip
-                                  size="small"
-                                  label={`${row.resolution.targets.length} alt tablo`}
-                                  variant="outlined"
-                                />
-                              )}
-                            </Stack>
-                          ) : (
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={row.resolution.reason || "Standart Yok"}
-                            />
-                          )}
-                        </TableCell>
-                        <TableCell align="right">
-                          {row.resolution.editable ? (
-                            <Button
-                              component={Link}
-                              href={buildEditHref(row, denetimTuru)}
-                              size="small"
-                              variant="outlined"
-                              startIcon={<EditOutlinedIcon />}
-                            >
-                              Standart Düzenle
-                            </Button>
-                          ) : (
-                            <Typography variant="caption" color="text.secondary">
-                              —
-                            </Typography>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            )}
-          </Stack>
-        )}
-
-        {activeTab === 1 && (
-          <Stack spacing={2}>
-            <Stack
-              direction={{ xs: "column", lg: "row" }}
-              spacing={1.5}
-              alignItems={{ xs: "stretch", lg: "center" }}
-              justifyContent="space-between"
-            >
-              <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
-                <FormControl size="small" sx={{ minWidth: 260 }}>
-                  <InputLabel>TDS Modülü</InputLabel>
-                  <Select
-                    label="TDS Modülü"
-                    value={tdsModuleFilter}
-                    onChange={(e) => setTdsModuleFilter(e.target.value)}
-                  >
-                    <MenuItem value="ALL">Tüm TDS 2026 Kağıtları ({tdsItems.length})</MenuItem>
-                    {tdsModules.map((m) => (
-                      <MenuItem key={m.code} value={m.code}>
-                        {m.label}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-                <FormControlLabel
-                  control={
-                    <Switch
-                      size="small"
-                      checked={onlyCustomizedTds}
-                      onChange={(e) => setOnlyCustomizedTds(e.target.checked)}
-                    />
-                  }
-                  label="Yalnız Özelleştirilmiş Standartlar"
-                />
-              </Stack>
-
-              <Stack direction="row" spacing={1} alignItems="center">
-                <TextField
-                  size="small"
-                  placeholder="Referans, başlık veya standart ara..."
-                  value={tdsSearch}
-                  onChange={(e) => setTdsSearch(e.target.value)}
-                  sx={{ minWidth: 260 }}
-                />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<RefreshIcon />}
-                  onClick={() => void loadTdsCatalog()}
-                  disabled={tdsLoading}
-                >
-                  Yenile
-                </Button>
-              </Stack>
-            </Stack>
-
-            {tdsError && <Alert severity="error">{tdsError}</Alert>}
-
-            {tdsLoading ? (
-              <Stack direction="row" spacing={1.5} py={4} justifyContent="center" alignItems="center">
-                <CircularProgress size={22} />
-                <Typography variant="body2" color="text.secondary">
-                  TDS 2026 kataloğu yükleniyor...
-                </Typography>
-              </Stack>
-            ) : (
-              <TableContainer component={Paper} variant="outlined">
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell sx={{ width: 110 }}>Ref</TableCell>
-                      <TableCell>Çalışma Kağıdı</TableCell>
-                      <TableCell sx={{ width: 220 }}>Modül / Alt Bölüm</TableCell>
-                      <TableCell sx={{ width: 130 }}>Standart</TableCell>
-                      <TableCell sx={{ width: 120 }}>İçerik</TableCell>
-                      <TableCell sx={{ width: 150 }}>Şablon Durumu</TableCell>
-                      <TableCell align="right" sx={{ width: 170 }}>
-                        İşlem
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {visibleTdsItems.map((item) => {
-                      const fieldCount = (item.fields ?? item.formFields ?? []).length;
-                      const procCount = (item.prosedurler ?? item.procedures ?? []).length;
-                      const stdMeta = tdsCustomized[item.ref.toLowerCase()];
-                      const hasCustom = Boolean(stdMeta?.hasContent);
-                      return (
-                        <TableRow key={item.ref} hover>
-                          <TableCell>
-                            <Chip size="small" label={item.ref} variant="outlined" />
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="body2" fontWeight={500}>
-                              {item.name}
-                            </Typography>
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="caption" display="block">
-                              {item.menu || "—"}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              {item.altMenu || ""}
-                            </Typography>
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="caption">{item.std || "—"}</Typography>
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="caption">
-                              {fieldCount} alan / {procCount} prosedür
-                            </Typography>
-                          </TableCell>
-                          <TableCell>
-                            <Chip
-                              size="small"
-                              color={hasCustom ? "primary" : "default"}
-                              variant="outlined"
-                              label={hasCustom ? "Özelleştirildi" : "Katalog Varsayılanı"}
-                            />
-                          </TableCell>
-                          <TableCell align="right">
-                            <Button
-                              component={Link}
-                              href={`/StandartCalismaKagitlari/Duzenle?tdsRef=${encodeURIComponent(item.ref)}`}
-                              size="small"
-                              variant="outlined"
-                              startIcon={<EditOutlinedIcon />}
-                            >
-                              Standart Düzenle
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            )}
-          </Stack>
-        )}
       </CardContent>
     </Card>
   );
-};
-
-export default BagimsizDenetimMetodolojisiTable;
+}

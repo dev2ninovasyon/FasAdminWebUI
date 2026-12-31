@@ -7,6 +7,7 @@ import { Alert, Button, Stack } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import PageContainer from "@/app/components/Container/PageContainer";
 import Breadcrumb from "@/app/components/Layout/Shared/Breadcrumb/Breadcrumb";
+import { usePageTitle } from "@/hooks/usePageTitle";
 import StandartCalismaKagidiEditor from "@/app/(AdminUI)/components/StandartCalismaKagitlari/StandartCalismaKagidiEditor";
 import Tds2026StandartEditor from "@/app/(AdminUI)/components/StandartCalismaKagitlari/Tds2026StandartEditor";
 
@@ -20,18 +21,22 @@ const StandartDuzenleContent = () => {
   const tdsRef = searchParams.get("tdsRef") || "";
 
   const pageTitle = baslik || tdsRef || kod || "Standart Çalışma Kağıdı Düzenle";
+  usePageTitle(pageTitle);
+  const listHref = `/StandartCalismaKagitlari/BagimsizDenetimMetodolojisi?${
+    new URLSearchParams({ denetimTuru })
+  }`;
 
   const bCrumb = useMemo(
     () => [
       {
-        to: "/StandartCalismaKagitlari/BagimsizDenetimMetodolojisi",
+        to: listHref,
         title: "Bağımsız Denetim Metodolojisi",
       },
       {
         title: pageTitle,
       },
     ],
-    [pageTitle]
+    [listHref, pageTitle]
   );
 
   return (
@@ -39,21 +44,20 @@ const StandartDuzenleContent = () => {
       title={pageTitle}
       description="Standart çalışma kağıdı şablon düzenleme ekranı"
     >
-      <Breadcrumb title={pageTitle} items={bCrumb}>
+      <Breadcrumb title={pageTitle} items={bCrumb} />
+      <Stack spacing={2} sx={{ minWidth: 0 }}>
         <Button
           component={Link}
-          href="/StandartCalismaKagitlari/BagimsizDenetimMetodolojisi"
+          href={listHref}
           variant="outlined"
           size="small"
           startIcon={<ArrowBackIcon />}
+          sx={{ alignSelf: "flex-start" }}
         >
           Metodoloji Listesine Dön
         </Button>
-      </Breadcrumb>
-
-      <Stack spacing={2}>
         {tdsRef ? (
-          <Tds2026StandartEditor referansNo={tdsRef} />
+          <Tds2026StandartEditor key={tdsRef} referansNo={tdsRef} />
         ) : kod || url || baslik ? (
           <StandartCalismaKagidiEditor
             formKodu={kod}

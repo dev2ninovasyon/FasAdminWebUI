@@ -83,7 +83,7 @@ export default function NavCollapse({
     padding: "8px 10px",
     paddingLeft: hideMenu ? "10px" : level > 2 ? `${level * 15}px` : "10px",
     backgroundColor: open && level < 2 ? theme.palette.primary.main : "",
-    whiteSpace: "nowrap",
+    whiteSpace: hideMenu ? "nowrap" : "normal",
     "&:hover": {
       backgroundColor:
         pathname.includes(menu.href) || open
@@ -147,7 +147,7 @@ export default function NavCollapse({
         >
           {menuIcon}
         </ListItemIcon>
-        <ListItemText color="inherit">
+        <ListItemText color="inherit" sx={{ my: 0, "& .MuiListItemText-primary": { lineHeight: 1.35 } }}>
           {hideMenu ? "" : <>{t(`${menu.title}`)}</>}
         </ListItemText>
         {!open ? (

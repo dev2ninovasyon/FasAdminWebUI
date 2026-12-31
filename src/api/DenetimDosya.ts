@@ -2,31 +2,25 @@
 
 
 export const getDenetimDosya = async (denetimTuru: string, token: string) => {
-  try {
-    let tfrsmi = denetimTuru == "Tfrs" ? true : false;
-    let bobimi = denetimTuru == "Bobi" ? true : false;
-
-    const response = await apiFetch(
-      `/DenetimDosyaBelgeleri/DenetimDosyaListe?tfrsmi=${tfrsmi}&bobimi=${bobimi}`,
-      {
-        method: "GET",
-        token: token,
-        headers: {
-          accept: "application/json",
-        },
-      }
-    );
-
-    if (response.ok) {
-      return response.json();
-    } else {
-      console.log("Verileri getirilemedi");
-      return null;
-    }
-  } catch (error) {
-    console.log("Bir hata oluştu:", error);
-    return null;
+  const params = new URLSearchParams({
+    tfrsmi: String(denetimTuru === "Tfrs"),
+    bobimi: String(denetimTuru === "Bobi"),
+  });
+  const response = await apiFetch(`/DenetimDosyaBelgeleri/Admin/DenetimDosyaListe?${params}`, {
+    method: "GET",
+    token,
+    cache: "no-store",
+  });
+  if (response.status === 401) {
+    throw new Error("Yönetici oturumu doğrulanamadı. Admin UI’a tekrar giriş yapın.");
   }
+  if (response.status === 403) {
+    throw new Error("Denetim metodolojisini görüntülemek için FasAdmin yetkisi gerekiyor.");
+  }
+  if (!response.ok) {
+    throw new Error(`Denetim metodolojisi ağacı alınamadı (HTTP ${response.status}).`);
+  }
+  return response.json();
 };
 
 export const getDenetimDosyaByFormKodu = async (
