@@ -22,6 +22,7 @@ const MainWrapper = styled("div")(() => ({
 const PageWrapper = styled("div")(() => ({
   display: "flex",
   flexGrow: 1,
+  minWidth: 0,
   paddingBottom: "60px",
   flexDirection: "column",
   zIndex: 1,
@@ -89,6 +90,7 @@ export default function RootLayout({
         {customizer.isHorizontal ? <Navigation /> : ""}
         <Container
           sx={{
+            minWidth: 0,
             maxWidth: customizer.isLayout === "boxed" ? "lg" : "100%!important",
           }}
         >

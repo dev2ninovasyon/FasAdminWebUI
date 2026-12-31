@@ -12,6 +12,7 @@ export interface StandartCalismaKagidiRow {
 
 export interface Tds2026KatalogFormField {
   alanKod?: string;
+  gorunenKod?: string;
   bolum?: string;
   etiket?: string;
   tip?: string;
@@ -19,6 +20,7 @@ export interface Tds2026KatalogFormField {
   zorunlu?: string;
   kuralEngel?: string;
   standart?: string;
+  ozel?: boolean;
   // Normalleştirilmiş olası eşadlar
   code?: string;
   section?: string;
@@ -31,25 +33,34 @@ export interface Tds2026KatalogFormField {
 
 export interface Tds2026KatalogProcedure {
   refNo?: string;
+  gorunenRef?: string;
   soru?: string;
   kgkAciklama?: string;
   risk?: string;
   standartRef?: string;
+  yonetimBeyani?: string;
+  ozel?: boolean;
 }
 
 export interface Tds2026DogrulamaSatiri {
   refNo?: string;
+  gorunenRef?: string;
   kalem?: string;
   c1Default?: string;
   c2Default?: string;
   notDefault?: string;
+  sonucOverride?: string;
   kalemDuzenlenebilir?: boolean;
+  ozel?: boolean;
 }
 
 export interface Tds2026DogrulamaTablosu {
   baslik?: string;
   kolonlar?: string[];
   satirlar?: Tds2026DogrulamaSatiri[];
+  besinciSutun?: "fark" | "oran" | "elle" | "secim";
+  besinciSutunSecenekleri?: string[];
+  toplamSutunlari?: ("c1" | "c2" | "fark")[];
 }
 
 export interface Tds2026KatalogItem {
@@ -68,6 +79,7 @@ export interface Tds2026KatalogItem {
   href?: string;
   existingHref?: string;
   relatedHref?: string;
+  legacyRoutes?: { href?: string }[];
   fields?: Tds2026KatalogFormField[];
   formFields?: Tds2026KatalogFormField[];
   prosedurler?: Tds2026KatalogProcedure[];
@@ -88,8 +100,11 @@ export interface Tds2026StandartListeItem {
 export interface Tds2026StandartFormDto {
   id?: number | null;
   referansNo: string;
+  sablonJson?: string;
   formDataJson: string;
   denetciNotu: string;
+  surum?: number;
+  ozellestirildiMi?: boolean;
   guncellemeTarihi?: string | null;
 }
 
@@ -441,7 +456,7 @@ export async function updateKysRiskMatrisiStandart(
 export async function getTds2026Katalog(
   token?: string
 ): Promise<Tds2026KatalogItem[]> {
-  const response = await apiFetch("/Tds2026CalismaKagitlari/Katalog", {
+  const response = await apiFetch("/Tds2026CalismaKagitlari/Admin/Katalog", {
     method: "GET",
     token,
     cache: "no-store",
@@ -464,7 +479,7 @@ export async function getTds2026StandartListe(
     cache: "no-store",
   });
   if (!response.ok) {
-    return [];
+    throw new Error(await buildErrorMessage(response, "TDS 2026 standart şablonları alınamadı"));
   }
   const data = await response.json();
   return Array.isArray(data) ? data : [];
@@ -491,7 +506,7 @@ export async function getTds2026StandartForm(
 }
 
 export async function saveTds2026StandartForm(
-  payload: { referansNo: string; formDataJson: string; denetciNotu: string },
+  payload: { referansNo: string; sablonJson?: string; formDataJson: string; denetciNotu: string },
   token?: string
 ): Promise<Tds2026StandartFormDto> {
   const response = await apiFetch("/Tds2026CalismaKagitlari/StandartKaydet", {
@@ -502,6 +517,23 @@ export async function saveTds2026StandartForm(
   if (!response.ok) {
     throw new Error(
       await buildErrorMessage(response, "TDS 2026 standart formu kaydedilemedi")
+    );
+  }
+  return (await response.json()) as Tds2026StandartFormDto;
+}
+
+export async function resetTds2026StandartForm(
+  referansNo: string,
+  token?: string
+): Promise<Tds2026StandartFormDto> {
+  const response = await apiFetch("/Tds2026CalismaKagitlari/StandartSifirla", {
+    method: "POST",
+    token,
+    body: JSON.stringify({ referansNo }),
+  });
+  if (!response.ok) {
+    throw new Error(
+      await buildErrorMessage(response, "TDS 2026 şablonu ilk KGK haline sıfırlanamadı")
     );
   }
   return (await response.json()) as Tds2026StandartFormDto;

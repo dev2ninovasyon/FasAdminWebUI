@@ -27,12 +27,6 @@ import {
   Select,
   Stack,
   Switch,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   TextField,
   Tooltip,
   Typography,
@@ -71,6 +65,8 @@ import {
   StandartFieldDef,
   StandartTargetDescriptor,
 } from "@/data/standartCalismaKagitlariRegistry";
+import StandartKagitGrid from "./StandartKagitGrid";
+import StandartRiskMatrisi from "./StandartRiskMatrisi";
 
 const LexicalEditor = dynamic(
   () => import("@/app/(AdminUI)/components/Editor/LexicalEditor"),
@@ -99,18 +95,6 @@ const toDateInputValue = (val: any): string => {
   if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
   const d = new Date(str);
   return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
-};
-
-const formatCellValue = (field: StandartFieldDef, val: any): string => {
-  if (val === null || val === undefined || val === "") return "—";
-  if (field.type === "boolean") return val ? "Evet" : "Hayır";
-  if (field.type === "date") return toDateInputValue(val) || String(val);
-  if (field.type === "richtext") {
-    const plain = String(val).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    return plain.length > 140 ? `${plain.slice(0, 140)}...` : plain || "—";
-  }
-  const s = String(val);
-  return s.length > 160 ? `${s.slice(0, 160)}...` : s;
 };
 
 const normalizeTargetRow = (
@@ -147,11 +131,15 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
 
   const [rows, setRows] = useState<StandartCalismaKagidiRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<number, boolean>>({});
+  const [selectedMatrixId, setSelectedMatrixId] = useState<number>();
+  const [inlineChanges, setInlineChanges] = useState<Record<number, Record<string, string>>>({});
+  const hasInlineChanges = Object.keys(inlineChanges).length > 0;
 
   // Rich-text tek belge modu state
   const [richDraft, setRichDraft] = useState<Record<string, any>>({});
@@ -168,7 +156,9 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
   const [deleteCandidate, setDeleteCandidate] = useState<StandartCalismaKagidiRow | null>(null);
 
   const loadData = useCallback(async () => {
+    if (!token) return;
     setLoading(true);
+    setLoaded(false);
     setError(null);
     try {
       if (backend === "kysBelgeler") {
@@ -214,6 +204,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
           );
         }
       }
+      setLoaded(true);
     } catch (err: any) {
       setError(err?.message || "Standart kayıtlar yüklenemedi.");
     } finally {
@@ -231,6 +222,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
   );
 
   const openCreateDrawer = (asGroupHeader = false, parentGroupId: number | null = null) => {
+    setError(null);
     const fields =
       asGroupHeader && schema.groupHeaderFields ? schema.groupHeaderFields : schema.fields;
     const initial: Record<string, any> = {};
@@ -252,6 +244,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
   };
 
   const openEditDrawer = (row: StandartCalismaKagidiRow) => {
+    setError(null);
     const isHeader = Boolean(schema.grouped && !row.baslikId);
     const fields = isHeader && schema.groupHeaderFields ? schema.groupHeaderFields : schema.fields;
     setEditingRow(row);
@@ -269,8 +262,11 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
     parentGroupId?: number | null
   ): Record<string, any> => {
     const out: Record<string, any> = {};
-    if (mode === "update" && existing?.id !== undefined) {
+    if (mode === "update" && existing) {
       out.id = existing.id;
+      for (const key of schema.preserveOnUpdate ?? []) {
+        out[key] = existing[key] ?? 0;
+      }
     }
     if (mode === "create" && schema.defaultsOnCreate) {
       Object.assign(out, schema.defaultsOnCreate);
@@ -290,7 +286,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
       } else if (f.type === "date") {
         val = val ? val : null;
       } else if (f.type === "boolean") {
-        val = Boolean(val);
+        val = val === true || val === "true";
       } else {
         val = val ?? "";
       }
@@ -299,7 +295,90 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
     return out;
   };
 
+  const persistRow = async (row: StandartCalismaKagidiRow, fields: StandartFieldDef[], values: Record<string, unknown>) => {
+    if (backend === "kysBelgeler") {
+      await updateKysBelgeAdmin(row.id, {
+        islem: String(values.islem ?? ""), tespit: String(values.tespit ?? ""),
+      }, token);
+    } else if (backend === "kysUcSutunlu") {
+      await updateKysUcSutunluAdmin(row.id, {
+        konu: String(values.konu ?? ""), yorum: String(values.yorum ?? ""), cozum: String(values.cozum ?? ""),
+      }, token);
+    } else if (backend === "kysRiskMatrisi") {
+      await updateKysRiskMatrisiStandart({
+        ...row, baslik: String(values.baslik ?? row.baslik ?? ""),
+        matrisJson: String(values.matrisJson ?? row.matrisJson ?? ""),
+      }, token);
+    } else {
+      await updateStandartCalismaKagidiVerisi(
+        target.controller, row.id, buildPayload(fields, values, "update", row), token
+      );
+    }
+  };
+
+  const stageCells = (changes: Record<string, string>) => {
+    setInlineChanges((current) => {
+      const next = { ...current };
+      for (const [key, value] of Object.entries(changes)) {
+        const [id, field] = key.split(":");
+        const rowId = Number(id);
+        next[rowId] = { ...next[rowId], [field]: value };
+      }
+      return next;
+    });
+    setError(null);
+    setSuccessMsg(null);
+  };
+
+  const saveInlineChanges = async () => {
+    if (!loaded || saving || !hasInlineChanges) return;
+    const updates = rows.filter((row) => inlineChanges[row.id]).map((row) => {
+      const fields = schema.grouped && !row.baslikId ? schema.groupHeaderFields ?? schema.fields : schema.fields;
+      const values = Object.fromEntries(fields.map((field) => [
+        field.key, field.type === "date" ? toDateInputValue(row[field.key]) : row[field.key],
+      ]));
+      return { row, fields, values: { ...values, ...inlineChanges[row.id] } };
+    });
+    for (const { fields, values } of updates) {
+      const invalid = fields.find((field) =>
+        field.includeInUpdate !== false && (field.required || field.requiredOnUpdate) && !String(values[field.key] ?? "").trim()
+      );
+      if (invalid) {
+        setError(`"${invalid.label}" alanı zorunludur.`);
+        return;
+      }
+      const invalidNumber = fields.find((field) => field.type === "number" && values[field.key] != null &&
+        String(values[field.key]).trim() !== "" && !Number.isFinite(Number(values[field.key])));
+      if (invalidNumber) {
+        setError(`"${invalidNumber.label}" alanı sayı olmalıdır.`);
+        return;
+      }
+    }
+
+    setSaving(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      for (const { row, fields, values } of updates) {
+        await persistRow(row, fields, values);
+        setInlineChanges((current) => {
+          const next = { ...current };
+          delete next[row.id];
+          return next;
+        });
+        setRows((current) => current.map((entry) => entry.id === row.id
+          ? { ...entry, ...buildPayload(fields, values, "update", row) } : entry));
+      }
+      setSuccessMsg("Standart kayıt güncellendi.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Standart kayıt kaydedilemedi.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSaveRichEditor = async () => {
+    if (!loaded || saving) return;
     setSaving(true);
     setError(null);
     setSuccessMsg(null);
@@ -327,8 +406,9 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
   };
 
   const handleSaveDrawer = async () => {
+    if (!loaded || saving) return;
     for (const f of activeDrawerFields) {
-      if (f.required && !String(draft[f.key] ?? "").trim()) {
+      if ((f.required || (editingRow && f.requiredOnUpdate)) && !String(draft[f.key] ?? "").trim()) {
         setError(`"${f.label}" alanı zorunludur.`);
         return;
       }
@@ -337,61 +417,25 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
     setError(null);
     setSuccessMsg(null);
     try {
-      if (backend === "kysBelgeler") {
+      if (editingRow) {
+        await persistRow(editingRow, activeDrawerFields, draft);
+      } else if (backend === "kysBelgeler") {
         const fk = String(target.queryParams?.formKodu || target.extraCreatePayload?.formKodu || "");
-        if (editingRow) {
-          await updateKysBelgeAdmin(
-            editingRow.id,
-            { islem: String(draft.islem ?? ""), tespit: String(draft.tespit ?? "") },
-            token
-          );
-        } else {
-          await createKysBelgeAdmin(
-            {
-              belgeAdi: String(draft.belgeAdi || target.title || ""),
-              formKodu: fk,
-              islem: String(draft.islem ?? ""),
-              tespit: String(draft.tespit ?? ""),
-            },
-            token
-          );
-        }
+        await createKysBelgeAdmin({
+          belgeAdi: String(draft.belgeAdi || target.title || ""),
+          formKodu: fk,
+          islem: String(draft.islem ?? ""),
+          tespit: String(draft.tespit ?? ""),
+        }, token);
       } else if (backend === "kysUcSutunlu") {
         const fk = String(target.queryParams?.formKodu || target.extraCreatePayload?.formKodu || "");
-        if (editingRow) {
-          await updateKysUcSutunluAdmin(
-            editingRow.id,
-            {
-              konu: String(draft.konu ?? ""),
-              yorum: String(draft.yorum ?? ""),
-              cozum: String(draft.cozum ?? ""),
-            },
-            token
-          );
-        } else {
-          await createKysUcSutunluAdmin(
-            {
-              belgeAdi: String(draft.belgeAdi || target.title || ""),
-              formKodu: fk,
-              konu: String(draft.konu ?? ""),
-              yorum: String(draft.yorum ?? ""),
-              cozum: String(draft.cozum ?? ""),
-            },
-            token
-          );
-        }
-      } else if (backend === "kysRiskMatrisi" && editingRow) {
-        await updateKysRiskMatrisiStandart(
-          {
-            ...editingRow,
-            baslik: String(draft.baslik ?? editingRow.baslik ?? ""),
-            matrisJson: String(draft.matrisJson ?? editingRow.matrisJson ?? ""),
-          },
-          token
-        );
-      } else if (editingRow) {
-        const payload = buildPayload(activeDrawerFields, draft, "update", editingRow);
-        await updateStandartCalismaKagidiVerisi(target.controller, editingRow.id, payload, token);
+        await createKysUcSutunluAdmin({
+          belgeAdi: String(draft.belgeAdi || target.title || ""),
+          formKodu: fk,
+          konu: String(draft.konu ?? ""),
+          yorum: String(draft.yorum ?? ""),
+          cozum: String(draft.cozum ?? ""),
+        }, token);
       } else {
         const payload = buildPayload(
           activeDrawerFields,
@@ -448,7 +492,46 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
     [rows, schema.grouped]
   );
 
-  const visibleColumns = useMemo(() => schema.fields.slice(0, 6), [schema.fields]);
+  const renderRows = (
+    label: string, records: StandartCalismaKagidiRow[], emptyText: string,
+    columns = schema.fields.filter((field) => field.includeInUpdate !== false)
+  ) => (
+    records.length ? (
+      <StandartKagitGrid
+        title={label}
+        saving={saving}
+        columns={columns.map((field) => ({
+          key: field.key,
+          label: field.label,
+          width: field.type === "multiline" || field.type === "richtext" ? 285 : 150,
+        }))}
+        rows={records.map((row) => ({
+          id: String(row.id),
+          removable: backend !== "kysRiskMatrisi",
+          cells: Object.fromEntries(columns.map((field) => {
+            const raw = inlineChanges[row.id]?.[field.key] ?? row[field.key];
+            return [field.key, {
+              value: field.type === "date" ? toDateInputValue(raw) : String(raw ?? ""),
+              field: `${row.id}:${field.key}`,
+              type: field.type === "date" ? "date" as const : field.type === "boolean" ? "checkbox" as const : undefined,
+              options: field.options,
+            }];
+          })),
+        }))}
+        onChange={stageCells}
+        dirty={hasInlineChanges}
+        onSave={() => void saveInlineChanges()}
+        onEdit={hasInlineChanges ? undefined : (id) => {
+          const row = records.find((entry) => String(entry.id) === id);
+          if (row) openEditDrawer(row);
+        }}
+        onRemove={backend !== "kysRiskMatrisi" && !hasInlineChanges ? (id) => {
+          const row = records.find((entry) => String(entry.id) === id);
+          if (row) setDeleteCandidate(row);
+        } : undefined}
+      />
+    ) : <Alert severity="info">{emptyText}</Alert>
+  );
 
   return (
     <Card variant="outlined">
@@ -463,12 +546,11 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
           <Box>
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
               <Typography variant="h6">{target.title}</Typography>
-              <Chip size="small" label={target.controller} variant="outlined" />
               <Chip
                 size="small"
                 color="primary"
                 variant="outlined"
-                label="Standart Şablon (DenetciId / DenetlenenId / Yıl = null)"
+                label="Standart Şablon"
               />
             </Stack>
             {target.clientFilterValue ? (
@@ -479,7 +561,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
           </Box>
 
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-            {!isSingleRichEditor && (
+            {!isSingleRichEditor && (schema.grouped || backend === "kysRiskMatrisi") && (
               <TextField
                 size="small"
                 placeholder="Kayıtlarda ara..."
@@ -493,17 +575,20 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
               variant="outlined"
               startIcon={<RefreshIcon />}
               onClick={() => void loadData()}
-              disabled={loading || saving}
+              disabled={loading || saving || hasInlineChanges}
             >
               Yenile
             </Button>
+            {hasInlineChanges && (
+              <Button size="small" onClick={() => setInlineChanges({})} disabled={saving}>Hücre Değişikliklerini Geri Al</Button>
+            )}
             {isSingleRichEditor ? (
               <Button
                 size="small"
                 variant="contained"
                 startIcon={<SaveIcon />}
                 onClick={() => void handleSaveRichEditor()}
-                disabled={loading || saving}
+                disabled={!loaded || loading || saving}
               >
                 {saving ? "Kaydediliyor..." : "Standart Metni Kaydet"}
               </Button>
@@ -515,7 +600,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
                     variant="outlined"
                     startIcon={<AddIcon />}
                     onClick={() => openCreateDrawer(true, null)}
-                    disabled={loading || saving}
+                    disabled={!loaded || loading || saving || hasInlineChanges}
                   >
                     Yeni Grup Başlığı
                   </Button>
@@ -528,7 +613,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
                     onClick={() =>
                       openCreateDrawer(false, groupHeaders[0]?.id ?? null)
                     }
-                    disabled={loading || saving}
+                    disabled={!loaded || loading || saving || hasInlineChanges || (schema.grouped && !groupHeaders.length)}
                   >
                     Yeni Standart Satır
                   </Button>
@@ -538,7 +623,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
           </Stack>
         </Stack>
 
-        {error && (
+        {error && !drawerOpen && (
           <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>
             {error}
           </Alert>
@@ -556,7 +641,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
               Standart veriler yükleniyor...
             </Typography>
           </Stack>
-        ) : isSingleRichEditor ? (
+        ) : !loaded ? null : isSingleRichEditor ? (
           <Stack spacing={2}>
             {schema.fields
               .filter((f) => f.type !== "richtext")
@@ -591,6 +676,17 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
               />
             </Box>
           </Stack>
+        ) : backend === "kysRiskMatrisi" ? (
+          <StandartRiskMatrisi
+            records={filteredRows.map((row) => ({ ...row, ...inlineChanges[row.id] }))}
+            selectedId={selectedMatrixId}
+            onSelect={setSelectedMatrixId}
+            onEdit={openEditDrawer}
+            saving={saving}
+            dirty={hasInlineChanges}
+            onSave={() => void saveInlineChanges()}
+            onChange={(id, json) => stageCells({ [`${id}:matrisJson`]: json })}
+          />
         ) : schema.grouped ? (
           <Stack spacing={1.5}>
             {groupHeaders.length === 0 ? (
@@ -636,73 +732,30 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
                           size="small"
                           startIcon={<AddIcon />}
                           onClick={() => openCreateDrawer(false, header.id)}
+                          disabled={saving || hasInlineChanges}
                         >
                           Madde Ekle
                         </Button>
-                        <IconButton size="small" onClick={() => openEditDrawer(header)}>
+                        <IconButton size="small" onClick={() => openEditDrawer(header)} disabled={saving || hasInlineChanges}>
                           <EditOutlinedIcon fontSize="small" />
                         </IconButton>
                         <IconButton
                           size="small"
                           color="error"
                           onClick={() => setDeleteCandidate(header)}
+                          disabled={saving || hasInlineChanges}
                         >
                           <DeleteOutlineIcon fontSize="small" />
                         </IconButton>
                       </Stack>
                     </Stack>
                     <Collapse in={!isCollapsed}>
-                      <TableContainer>
-                        <Table size="small">
-                          <TableHead>
-                            <TableRow>
-                              {visibleColumns.map((col) => (
-                                <TableCell key={col.key}>{col.label}</TableCell>
-                              ))}
-                              <TableCell align="right" sx={{ width: 110 }}>
-                                İşlem
-                              </TableCell>
-                            </TableRow>
-                          </TableHead>
-                          <TableBody>
-                            {children.length === 0 ? (
-                              <TableRow>
-                                <TableCell colSpan={visibleColumns.length + 1}>
-                                  <Typography variant="body2" color="text.secondary">
-                                    Bu grupta standart madde yok.
-                                  </Typography>
-                                </TableCell>
-                              </TableRow>
-                            ) : (
-                              children.map((row) => (
-                                <TableRow key={row.id} hover>
-                                  {visibleColumns.map((col) => (
-                                    <TableCell key={col.key}>
-                                      {formatCellValue(col, row[col.key])}
-                                    </TableCell>
-                                  ))}
-                                  <TableCell align="right">
-                                    <Tooltip title="Düzenle">
-                                      <IconButton size="small" onClick={() => openEditDrawer(row)}>
-                                        <EditOutlinedIcon fontSize="small" />
-                                      </IconButton>
-                                    </Tooltip>
-                                    <Tooltip title="Sil">
-                                      <IconButton
-                                        size="small"
-                                        color="error"
-                                        onClick={() => setDeleteCandidate(row)}
-                                      >
-                                        <DeleteOutlineIcon fontSize="small" />
-                                      </IconButton>
-                                    </Tooltip>
-                                  </TableCell>
-                                </TableRow>
-                              ))
-                            )}
-                          </TableBody>
-                        </Table>
-                      </TableContainer>
+                      {!!schema.groupHeaderFields?.length && renderRows("Grup Başlığı", [header], "", schema.groupHeaderFields)}
+                      {renderRows(
+                        String(header.islem || header.konu || "Grup Maddeleri"),
+                        children,
+                        "Bu grupta standart madde yok."
+                      )}
                     </Collapse>
                   </Paper>
                 );
@@ -710,59 +763,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
             )}
           </Stack>
         ) : (
-          <TableContainer component={Paper} variant="outlined">
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ width: 65 }}>ID</TableCell>
-                  {visibleColumns.map((col) => (
-                    <TableCell key={col.key}>{col.label}</TableCell>
-                  ))}
-                  <TableCell align="right" sx={{ width: 110 }}>
-                    İşlemler
-                  </TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {filteredRows.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={visibleColumns.length + 2}>
-                      <Typography variant="body2" color="text.secondary" py={2} align="center">
-                        Standart şablon satırı bulunamadı.
-                      </Typography>
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredRows.map((row) => (
-                    <TableRow key={row.id} hover>
-                      <TableCell>{row.id}</TableCell>
-                      {visibleColumns.map((col) => (
-                        <TableCell key={col.key}>{formatCellValue(col, row[col.key])}</TableCell>
-                      ))}
-                      <TableCell align="right">
-                        <Tooltip title="Düzenle">
-                          <IconButton size="small" onClick={() => openEditDrawer(row)}>
-                            <EditOutlinedIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                        {backend !== "kysRiskMatrisi" && (
-                          <Tooltip title="Sil">
-                            <IconButton
-                              size="small"
-                              color="error"
-                              onClick={() => setDeleteCandidate(row)}
-                            >
-                              <DeleteOutlineIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </TableContainer>
+          renderRows(target.title, filteredRows, "Standart şablon satırı bulunamadı.")
         )}
       </CardContent>
 
@@ -829,23 +830,30 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
                 );
               }
               if (field.type === "select" && field.options?.length) {
+                const value = String(val ?? "");
+                const options = value && !field.options.includes(value)
+                  ? [...field.options, value]
+                  : field.options;
                 return (
-                  <FormControl key={field.key} size="small" fullWidth>
-                    <InputLabel>{field.label}</InputLabel>
-                    <Select
+                    <TextField
+                      select
+                      key={field.key}
+                      size="small"
+                      fullWidth
                       label={field.label}
-                      value={val ?? ""}
+                      value={value}
+                      slotProps={{ inputLabel: { shrink: true } }}
                       onChange={(e) =>
                         setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))
                       }
                     >
-                      {field.options.map((opt) => (
+                      <MenuItem value="">Boş</MenuItem>
+                      {options.map((opt) => (
                         <MenuItem key={opt} value={opt}>
                           {opt}
                         </MenuItem>
                       ))}
-                    </Select>
-                  </FormControl>
+                    </TextField>
                 );
               }
               if (field.type === "richtext") {
@@ -866,7 +874,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
                 <TextField
                   key={field.key}
                   label={field.label}
-                  required={field.required}
+                  required={field.required || Boolean(editingRow && field.requiredOnUpdate)}
                   size="small"
                   fullWidth
                   type={
@@ -888,6 +896,7 @@ const SingleTargetEditor: React.FC<{ target: StandartTargetDescriptor }> = ({ ta
             })}
         </Stack>
 
+        {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
         <Divider sx={{ my: 2 }} />
         <Stack direction="row" spacing={1.5} justifyContent="flex-end">
           <Button

@@ -108,7 +108,7 @@ export function flattenMethodologyTree(
         resolution,
       });
 
-      const autoExpand = Boolean(normSearch || onlyEditable);
+      const autoExpand = Boolean(normSearch);
       if (hasChildren && (autoExpand || !collapsedIds.has(node.id))) {
         walk(node.children || [], level + 1, currentRoot, node.name);
       }

@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspense } from "react";
 import { Grid } from "@mui/material";
 import PageContainer from "@/app/components/Container/PageContainer";
 import Breadcrumb from "@/app/components/Layout/Shared/Breadcrumb/Breadcrumb";
@@ -20,7 +21,7 @@ const Page = () => {
     return (
         <PageContainer
             title="Bağımsız Denetim Metodolojisi"
-            description="this is Bağımsız Denetim Metodolojisi"
+            description="Standart çalışma kağıtlarının düzenlendiği metodoloji listesi"
         >
             <Breadcrumb title="Bağımsız Denetim Metodolojisi" items={BCrumb} />
             <Grid container>
@@ -30,7 +31,9 @@ const Page = () => {
                         xs: 12,
                         lg: 12
                     }}>
-                    <BagimsizDenetimMetodolojisiTable />
+                    <Suspense>
+                        <BagimsizDenetimMetodolojisiTable />
+                    </Suspense>
                 </Grid>
             </Grid>
         </PageContainer>
